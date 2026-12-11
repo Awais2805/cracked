@@ -1,0 +1,533 @@
+import { parseArgs } from './config/args.js';
+import { ConfigError, loadConfig } from './config/index.js';
+import { mergeHooks } from './config/settings.js';
+import { allCommands, findCommand, parseSlash } from './commands/index.js';
+import { setRuntime, type BackgroundShellInfo } from './commands/runtime.js';
+import { Agent } from './core/agent.js';
+import { createHookRunner } from './core/hooks.js';
+import { loadExtensions, pluginHooks } from './extensions/index.js';
+import { createMcpManager } from './mcp/index.js';
+import { createPermissionManager } from './permissions/index.js';
+import { buildSystemPrompt } from './prompt/system.js';
+import { createPromptHistory } from './session/history.js';
+import { createSessionStore } from './session/store.js';
+import * as toolsMod from './tools/index.js';
+import type {
+  AgentApi,
+  AgentEvent,
+  AppDeps,
+  AskPermissionFn,
+  CommandContext,
+  Config,
+  ContentBlock,
+  HookEvent,
+  HookResult,
+  HookRunner,
+  Message,
+  PermissionMode,
+  Tool,
+} from './types.js';
+
+export interface MainExtras {
+  /** text piped on stdin (print mode); prepended to the prompt */
+  stdinText?: string;
+}
+
+const MCP_PRINT_WAIT_MS = 30_000;
+const SHUTDOWN_HOOK_MS = 5_000;
+const MCP_CLOSE_MS = 3_000;
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => resolve(undefined), ms);
+    t.unref?.();
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        reject(e);
+      },
+    );
+  });
+}
+
+/** Write to stdout and wait until it is flushed (pipes are asynchronous). */
+function writeOut(s: string): Promise<void> {
+  return new Promise((resolve) => {
+    if (!s) return resolve();
+    process.stdout.write(s, () => resolve());
+  });
+}
+
+function textOf(m: Message | undefined): string {
+  if (!m) return '';
+  if (typeof m.content === 'string') return m.content;
+  return m.content
+    .filter((b): b is Extract<ContentBlock, { type: 'text' }> => b.type === 'text')
+    .map((b) => b.text)
+    .join('');
+}
+
+/**
+ * Build everything (config, extensions, tools, permissions, hooks, sessions, the agent, commands)
+ * and run either the interactive UI or one print-mode turn. Resolves with the process exit code.
+ */
+export async function main(argv: string[], extras: MainExtras = {}): Promise<number> {
+  const parsed = parseArgs(argv);
+  if (parsed.errors.length) {
+    process.stderr.write(`cracked: ${parsed.errors.join('\n')}\nRun "cracked --help" for usage.\n`);
+    return 2;
+  }
+  const opts = parsed.options;
+  if (opts.debug) process.env.CRACKED_DEBUG = '1';
+
+  let config: Config;
+  try {
+    config = await loadConfig(opts);
+  } catch (err: any) {
+    if (err instanceof ConfigError) {
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    }
+    throw err;
+  }
+  const printMode = config.printMode;
+  if (opts.maxTurns) config.settings.maxTurns = opts.maxTurns;
+
+  const debug = (msg: string) => {
+    if (opts.debug) process.stderr.write(`[debug] ${msg}\n`);
+  };
+
+  // sessions + cleanup
+  const sessions = createSessionStore(config.stateDir);
+  const removed = sessions.cleanup(typeof config.settings.cleanupPeriodDays === 'number' ? config.settings.cleanupPeriodDays : 30);
+  if (removed) debug(`removed ${removed} old session file(s)`);
+
+  // extensions
+  const ext = await loadExtensions(config);
+  if (config.verbose && ext.warnings?.length) {
+    for (const w of ext.warnings) process.stderr.write(`warning: ${w}\n`);
+  }
+  const setCatalogs = () => {
+    (toolsMod as any).setAgentCatalog?.(ext.agents);
+    (toolsMod as any).setSkillCatalog?.(ext.skills);
+  };
+  setCatalogs();
+
+  // permissions and tool filtering
+  const permissions = createPermissionManager(config);
+  permissions.setMode(config.permissionMode);
+  for (const r of opts.allowedTools ?? []) permissions.addRule('allow', r, 'session');
+  for (const r of opts.disallowedTools ?? []) permissions.addRule('deny', r, 'session');
+  const removedTools = (opts.disallowedTools ?? []).filter((r) => !r.includes('('));
+  const toolAllowed = (t: Tool) =>
+    !removedTools.some((r) => t.name === r || (r.startsWith('mcp__') && t.name.startsWith(`${r}__`))) &&
+    (typeof t.isEnabled === 'function' ? t.isEnabled(config) : true);
+
+  const builtin = toolsMod.builtinTools();
+  const mcp = createMcpManager(config, ext.plugins.filter((p) => p.enabled));
+  let mcpUp = false;
+  const currentTools = (): Tool[] => [...builtin, ...(mcpUp ? mcp.tools() : [])].filter(toolAllowed);
+
+  // which session
+  let sessionId: string;
+  let initialMessages: Message[] | undefined;
+  let startSource: 'startup' | 'resume' = 'startup';
+  let openResumePicker = false;
+  if (typeof opts.resume === 'string') {
+    const id = sessions.resolveId(opts.resume, config.cwd);
+    if (!id) {
+      process.stderr.write(`No session matches "${opts.resume}" (it may be ambiguous). Run cracked -r to pick one.\n`);
+      return 1;
+    }
+    sessionId = id;
+    initialMessages = sessions.load(id);
+    startSource = 'resume';
+  } else if (opts.continue || (opts.resume === true && printMode)) {
+    const latest = sessions.latest(config.cwd);
+    if (latest) {
+      sessionId = latest.id;
+      initialMessages = sessions.load(latest.id);
+      startSource = 'resume';
+    } else {
+      if (!printMode) debug('no earlier session in this directory; starting a new one');
+      sessionId = sessions.create(config.cwd);
+    }
+  } else {
+    sessionId = sessions.create(config.cwd);
+    openResumePicker = opts.resume === true;
+  }
+
+  // hooks: a stable proxy whose target follows the live session
+  const getHooks = () => mergeHooks(config.settings.hooks, pluginHooks(ext));
+  const makeRunner = (id: string) =>
+    createHookRunner(getHooks, { sessionId: id, cwd: config.cwd, transcriptPath: sessions.pathFor(id) });
+  let hookRunner = makeRunner(sessionId);
+  const hooks: HookRunner = { run: (event: HookEvent, payload: Record<string, any>, target?: string) => hookRunner.run(event, payload, target) };
+  const safeHook = async (event: HookEvent, payload: Record<string, any>, runner: HookRunner = hooks): Promise<HookResult> => {
+    try {
+      return (await runner.run(event, payload)) ?? {};
+    } catch (err: any) {
+      debug(`${event} hook failed: ${err?.message ?? err}`);
+      return {};
+    }
+  };
+
+  // system prompt (+ SessionStart context)
+  let sessionContext = '';
+  const composeSystemPrompt = async () => {
+    const base = await buildSystemPrompt(config, ext, currentTools());
+    return sessionContext.trim() ? `${base}\n\n# Session context\n${sessionContext.trim()}` : base;
+  };
+  const start = await safeHook('SessionStart', { source: startSource });
+  if (start.additionalContext) sessionContext = start.additionalContext;
+  let systemPrompt = await composeSystemPrompt();
+
+  // permission asker: print mode denies; the UI installs its dialog via setPermissionAsker
+  let asker: AskPermissionFn = async (req) => ({
+    behavior: 'deny',
+    feedback: `Not allowed: ${req.title}${req.summary ? ` (${req.summary})` : ''} needs approval, and this run is non-interactive. Allow it with --allowedTools "${req.suggestedRule ?? req.toolName}" or choose a --permission-mode.`,
+  });
+  const askPermission: AskPermissionFn = (req) => asker(req);
+
+  const setPermissionMode = (m: PermissionMode) => {
+    permissions.setMode(m);
+    config.permissionMode = m;
+  };
+
+  let persistWarned = false;
+  let agent: AgentApi;
+  const makeAgent = (id: string, messages?: Message[]): AgentApi =>
+    new Agent({
+      config,
+      tools: currentTools(),
+      permissions,
+      askPermission,
+      hooks,
+      extensions: ext,
+      systemPrompt,
+      ...(messages ? { messages } : {}),
+      sessionId: id,
+      onPersist: (msgs) => {
+        try {
+          sessions.save(id, msgs, { cwd: config.cwd, model: agent && agent.sessionId === id ? agent.model : config.model });
+        } catch (err: any) {
+          if (!persistWarned) {
+            persistWarned = true;
+            process.stderr.write(`warning: could not save the session: ${err?.message ?? err}\n`);
+          }
+        }
+      },
+      setPermissionMode,
+      ...(opts.maxTurns ? { maxTurns: opts.maxTurns } : {}),
+    });
+  agent = makeAgent(sessionId, initialMessages);
+
+  const reloadSystemPrompt = async () => {
+    systemPrompt = await composeSystemPrompt();
+    agent.setSystemPrompt(systemPrompt);
+  };
+
+  // slash commands; refreshed when the extension registry reloads
+  const commands = allCommands(ext);
+  const originalReload = ext.reload.bind(ext);
+  ext.reload = async () => {
+    await originalReload();
+    commands.splice(0, commands.length, ...allCommands(ext));
+    setCatalogs();
+    await reloadSystemPrompt();
+  };
+
+  // MCP in the background; tools are swapped in when ready
+  const mcpReady = mcp
+    .start()
+    .then(() => {
+      mcpUp = true;
+      agent.setTools(currentTools());
+    })
+    .catch((err: any) => {
+      process.stderr.write(`warning: MCP startup failed: ${err?.message ?? err}\n`);
+    });
+
+  // background shells registry (owned by the tools module), when available
+  let shellsMod: any;
+  try {
+    shellsMod = await import('./tools/shells.js');
+  } catch {
+    shellsMod = undefined;
+  }
+  const listShellsFn: (() => any[]) | undefined = (toolsMod as any).listShells ?? shellsMod?.listShells;
+  const killShellFn: ((id: string) => unknown) | undefined = (toolsMod as any).killShell ?? shellsMod?.killShell;
+  setRuntime({
+    startedAt: Date.now(),
+    getSystemPrompt: () => systemPrompt,
+    getTools: currentTools,
+    getTranscriptPath: () => sessions.pathFor(agent.sessionId),
+    ...(typeof listShellsFn === 'function'
+      ? {
+          listBackgroundShells: (): BackgroundShellInfo[] =>
+            listShellsFn().map((s: any) => ({
+              id: String(s.id),
+              command: String(s.command ?? ''),
+              ...(s.description ? { description: String(s.description) } : {}),
+              status: String(s.status ?? 'unknown'),
+              startedAt: Number(s.startedAt ?? Date.now()),
+              ...(s.endedAt ? { endedAt: Number(s.endedAt) } : {}),
+              exitCode: s.exitCode ?? null,
+            })),
+        }
+      : {}),
+    ...(typeof killShellFn === 'function'
+      ? {
+          killBackgroundShell: (id: string) => {
+            const r: any = killShellFn(id);
+            return Boolean(r);
+          },
+        }
+      : {}),
+  });
+
+  // shutdown
+  let shuttingDown: Promise<void> | undefined;
+  const shutdown = (reason: string): Promise<void> => {
+    if (!shuttingDown) {
+      shuttingDown = (async () => {
+        try {
+          await withTimeout(safeHook('SessionEnd', { reason }), SHUTDOWN_HOOK_MS);
+        } catch {
+          /* ignore */
+        }
+        try {
+          await withTimeout(mcp.close(), MCP_CLOSE_MS);
+        } catch {
+          /* ignore */
+        }
+      })();
+    }
+    return shuttingDown;
+  };
+  const onSigterm = () => {
+    void shutdown('signal').finally(() => process.exit(143));
+  };
+  const onSighup = () => {
+    void shutdown('signal').finally(() => process.exit(129));
+  };
+  process.on('SIGTERM', onSigterm);
+  process.on('SIGHUP', onSighup);
+
+  if (printMode) {
+    return runPrint();
+  }
+
+  // ───────────── interactive ─────────────
+  const switchSession = (id: string | null): AgentApi => {
+    const old = agent;
+    config.model = old.model;
+    config.effort = old.effort;
+    const oldRunner = hookRunner;
+    void safeHook('SessionEnd', { reason: id ? 'resume' : 'clear' }, oldRunner);
+    const newId = id ?? sessions.create(config.cwd);
+    const messages = id ? sessions.load(id) : undefined;
+    hookRunner = makeRunner(newId);
+    agent = makeAgent(newId, messages);
+    void safeHook('SessionStart', { source: id ? 'resume' : 'clear' }).then(async (r) => {
+      sessionContext = r.additionalContext ?? '';
+      try {
+        await reloadSystemPrompt();
+      } catch {
+        /* keep the previous prompt */
+      }
+    });
+    return agent;
+  };
+
+  const history = createPromptHistory(config.stateDir, config.cwd);
+  const promptParts = [extras.stdinText?.trim(), opts.prompt?.trim()].filter(Boolean);
+  const initialPrompt = openResumePicker ? '/resume' : promptParts.length ? promptParts.join('\n\n') : undefined;
+
+  const deps: AppDeps = {
+    config,
+    get agent() {
+      return agent;
+    },
+    set agent(a: AgentApi) {
+      agent = a;
+    },
+    permissions,
+    extensions: ext,
+    sessions,
+    mcp,
+    commands,
+    hooks,
+    setPermissionAsker: (fn: AskPermissionFn) => {
+      asker = fn;
+    },
+    switchSession,
+    reloadSystemPrompt,
+    history,
+    ...(initialPrompt ? { initialPrompt } : {}),
+  };
+
+  const onSigint = () => {
+    // Ink handles Ctrl+C in raw mode; this only fires for an external `kill -INT`
+    void shutdown('signal').finally(() => process.exit(130));
+  };
+  process.on('SIGINT', onSigint);
+
+  try {
+    const { startInteractive } = await import('./ui/App.js');
+    await startInteractive(deps);
+  } finally {
+    process.off('SIGINT', onSigint);
+    await shutdown('exit');
+  }
+  return 0;
+
+  // ───────────── print mode ─────────────
+  async function runPrint(): Promise<number> {
+    const format = opts.outputFormat ?? 'text';
+    const started = Date.now();
+    let prompt = [extras.stdinText?.trim(), opts.prompt?.trim()].filter(Boolean).join('\n\n');
+    if (!prompt) {
+      process.stderr.write('cracked: print mode needs a prompt (as an argument or on stdin).\n');
+      await shutdown('exit');
+      return 2;
+    }
+
+    const controller = new AbortController();
+    let interrupts = 0;
+    const onSigint = () => {
+      interrupts++;
+      if (interrupts > 1) {
+        void shutdown('signal').finally(() => process.exit(130));
+        return;
+      }
+      controller.abort();
+    };
+    process.on('SIGINT', onSigint);
+
+    let isError = false;
+    let errorText = '';
+    let endedWithNewline = true;
+    let turns = 0;
+    const emitJson = (obj: unknown) => writeOut(JSON.stringify(obj) + '\n');
+    const pending: Promise<void>[] = [];
+
+    const onEvent = (e: AgentEvent) => {
+      if (e.type === 'turn_start') turns++;
+      if (e.type === 'notice' && e.level === 'error') {
+        isError = true;
+        errorText = e.text;
+      }
+      if (format === 'stream-json') {
+        pending.push(emitJson({ ...e, session_id: agent.sessionId }));
+        return;
+      }
+      if (format === 'text') {
+        if (e.type === 'text_delta') {
+          if (e.text) endedWithNewline = e.text.endsWith('\n');
+          pending.push(writeOut(e.text));
+        } else if (e.type === 'notice' && e.level !== 'info') {
+          process.stderr.write(`${e.level}: ${e.text}\n`);
+        } else if (e.type === 'retry' && config.verbose) {
+          process.stderr.write(`retrying (attempt ${e.attempt}) after ${Math.round(e.delayMs / 1000)}s: ${e.error}\n`);
+        } else if (e.type === 'tool_start' && config.verbose) {
+          process.stderr.write(`> ${e.label}\n`);
+        }
+      }
+    };
+
+    // wait for MCP so its tools are usable in this single turn
+    await withTimeout(mcpReady, MCP_PRINT_WAIT_MS);
+
+    if (format === 'stream-json') {
+      await emitJson({
+        type: 'system',
+        subtype: 'init',
+        session_id: agent.sessionId,
+        model: agent.model,
+        cwd: config.cwd,
+        permission_mode: permissions.mode,
+        tools: currentTools().map((t) => t.name),
+      });
+    }
+
+    // a leading slash command is expanded (or answered) here
+    const slash = parseSlash(prompt);
+    const cmd = slash ? findCommand(commands, slash.name) : undefined;
+    if (slash && cmd) {
+      const ctx: CommandContext = {
+        agent,
+        config,
+        permissions,
+        extensions: ext,
+        sessions,
+        mcp,
+        commands,
+        setPermissionMode,
+        resumeSession: (id: string) => {
+          agent = makeAgent(id, sessions.load(id));
+        },
+        reloadSystemPrompt,
+        signal: controller.signal,
+        onEvent,
+      };
+      try {
+        const r = await cmd.run(slash.args, ctx);
+        if (r.type === 'prompt') {
+          prompt = r.text;
+        } else {
+          const out = r.type === 'text' ? r.text : r.type === 'picker' ? `/${cmd.name} is interactive; run it inside cracked.` : '';
+          if (format === 'text') await writeOut(out ? `${out}\n` : '');
+          else await emitJson({ type: 'result', subtype: 'command', result: out, session_id: agent.sessionId, is_error: r.type === 'picker' });
+          process.off('SIGINT', onSigint);
+          await shutdown('exit');
+          return r.type === 'picker' ? 1 : 0;
+        }
+      } catch (err: any) {
+        process.stderr.write(`/${cmd.name} failed: ${err?.message ?? err}\n`);
+        process.off('SIGINT', onSigint);
+        await shutdown('exit');
+        return 1;
+      }
+    }
+
+    try {
+      await agent.run(prompt, onEvent, controller.signal);
+    } catch (err: any) {
+      isError = true;
+      errorText = String(err?.message ?? err);
+      if (format === 'text') process.stderr.write(`error: ${errorText}\n`);
+    }
+    if (controller.signal.aborted) {
+      isError = true;
+      errorText ||= 'interrupted';
+    }
+    await Promise.all(pending);
+
+    const last = [...agent.messages].reverse().find((m) => m.role === 'assistant');
+    const result = textOf(last);
+    if (format === 'text') {
+      if (!endedWithNewline) await writeOut('\n');
+    } else {
+      await emitJson({
+        type: 'result',
+        subtype: isError ? 'error' : 'success',
+        result: isError && !result ? errorText : result,
+        session_id: agent.sessionId,
+        usage: agent.totalUsage,
+        cost_usd: agent.totalCostUsd,
+        is_error: isError,
+        num_turns: turns,
+        duration_ms: Date.now() - started,
+        ...(isError && errorText ? { error: errorText } : {}),
+      });
+    }
+    process.off('SIGINT', onSigint);
+    await shutdown('exit');
+    return isError ? 1 : 0;
+  }
+}

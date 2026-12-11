@@ -1,0 +1,235 @@
+import { execFile } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { ImageBlock, TextBlock, Tool, ToolContext, ToolResult } from '../types.js';
+import { displayPath, errorResult, looksBinary, noteContext, numberLines, plural, resolvePath, stripAnsi, truncateEnd } from './util.js';
+
+export interface ReadInput {
+  file_path: string;
+  offset?: number;
+  limit?: number;
+}
+
+export const READ_DEFAULT_LIMIT = 2000;
+export const READ_MAX_LINE = 2000;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_TEXT_BYTES = 50 * 1024 * 1024;
+const MAX_OUTPUT_CHARS = 250_000;
+
+const IMAGE_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+};
+
+const DESCRIPTION = `Read a file from the local filesystem.
+
+- "file_path" may be absolute or relative to the current working directory. Read any file the user points you to; if it does not exist you get an error, which is fine.
+- Text is returned with line numbers in \`cat -n\` style (line number, a tab, then the line). The numbers are NOT part of the file: never include them in old_string/new_string when editing.
+- By default up to ${READ_DEFAULT_LIMIT} lines are returned from the start. For long files pass "offset" (1-based line to start at) and "limit" (number of lines); otherwise read the whole file. Lines longer than ${READ_MAX_LINE} characters are cut.
+- Images (PNG, JPEG, GIF, WebP) are returned as images you can see. Jupyter notebooks (.ipynb) are shown cell by cell with their outputs. PDFs are converted to text.
+- Directories cannot be read; use LS (or Bash \`ls\`) for those.
+- You must Read a file before you Edit or overwrite it. Reading several files that you expect to need in one turn, as parallel calls, is encouraged.
+- Screenshots or other files the user mentions by path can be viewed with this tool.`;
+
+function textResult(text: string, summary: string): ToolResult {
+  return { content: text, display: { summary } };
+}
+
+function readNotebook(raw: string, abs: string): string {
+  let nb: any;
+  try {
+    nb = JSON.parse(raw);
+  } catch (e) {
+    throw new Error(`Could not parse notebook ${abs}: ${(e as Error).message}`);
+  }
+  const cells: any[] = Array.isArray(nb?.cells) ? nb.cells : [];
+  const lang = nb?.metadata?.language_info?.name ?? nb?.metadata?.kernelspec?.language ?? 'python';
+  const joinSrc = (s: unknown) => (Array.isArray(s) ? s.join('') : typeof s === 'string' ? s : '');
+  const parts: string[] = [`Notebook ${abs} (${cells.length} cell${cells.length === 1 ? '' : 's'}, language: ${lang})`];
+  cells.forEach((cell, i) => {
+    const id = typeof cell?.id === 'string' ? cell.id : `cell-${i}`;
+    const type = cell?.cell_type ?? 'code';
+    parts.push(`\n<cell index="${i}" id="${id}" type="${type}">`);
+    parts.push(joinSrc(cell?.source));
+    const outputs: any[] = Array.isArray(cell?.outputs) ? cell.outputs : [];
+    for (const out of outputs) {
+      if (out?.output_type === 'stream') {
+        parts.push(`<output stream="${out.name ?? 'stdout'}">\n${truncateEnd(joinSrc(out.text), 10_000)}\n</output>`);
+      } else if (out?.output_type === 'error') {
+        const tb = Array.isArray(out.traceback) ? stripAnsi(out.traceback.join('\n')) : '';
+        parts.push(`<output error="${out.ename ?? 'Error'}">\n${out.evalue ?? ''}\n${truncateEnd(tb, 10_000)}\n</output>`);
+      } else if (out?.data) {
+        const data = out.data;
+        if (data['text/plain'] !== undefined) parts.push(`<output>\n${truncateEnd(joinSrc(data['text/plain']), 10_000)}\n</output>`);
+        else if (data['text/markdown'] !== undefined) parts.push(`<output>\n${truncateEnd(joinSrc(data['text/markdown']), 10_000)}\n</output>`);
+        const imgs = Object.keys(data).filter((k) => k.startsWith('image/'));
+        if (imgs.length) parts.push(`<output>[${imgs.join(', ')} output omitted]</output>`);
+      }
+    }
+    parts.push('</cell>');
+  });
+  return parts.join('\n');
+}
+
+function runPdftotext(abs: string, signal?: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile('pdftotext', ['-layout', '-enc', 'UTF-8', abs, '-'], { maxBuffer: 64 * 1024 * 1024, signal, timeout: 60_000 }, (err, stdout) => {
+      if (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT') reject(new Error('Reading PDFs needs the `pdftotext` program (poppler-utils), which is not installed.'));
+        else reject(new Error(`pdftotext failed: ${err.message}`));
+        return;
+      }
+      resolve(stdout);
+    });
+  });
+}
+
+function windowLines(text: string, offset: number | undefined, limit: number | undefined, abs: string): { body: string; shown: number; total: number } {
+  const lines = text.split('\n');
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  const total = lines.length;
+  const start = Math.max(1, Math.floor(offset ?? 1));
+  const count = Math.max(1, Math.floor(limit ?? READ_DEFAULT_LIMIT));
+  if (start > total) {
+    return {
+      body: `<notice>The file ${abs} has ${plural(total, 'line')}; offset ${start} is past the end. Use a smaller offset.</notice>`,
+      shown: 0,
+      total,
+    };
+  }
+  const slice = lines.slice(start - 1, start - 1 + count);
+  let body = numberLines(slice, start, READ_MAX_LINE);
+  if (body.length > MAX_OUTPUT_CHARS) body = truncateEnd(body, MAX_OUTPUT_CHARS, 'output truncated; use offset/limit to read a smaller range');
+  const end = start + slice.length - 1;
+  if (end < total || start > 1) {
+    body += `\n\n<notice>Showing lines ${start}-${end} of ${total}.${end < total ? ` Use offset=${end + 1} to continue reading.` : ''}</notice>`;
+  }
+  return { body, shown: slice.length, total };
+}
+
+export const readTool: Tool<ReadInput> = {
+  name: 'Read',
+  description: DESCRIPTION,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      file_path: { type: 'string', description: 'Path of the file to read (absolute or relative to the working directory).' },
+      offset: { type: 'number', description: '1-based line number to start reading from. Only needed for large files.' },
+      limit: { type: 'number', description: `Number of lines to read (default ${READ_DEFAULT_LIMIT}). Only needed for large files.` },
+    },
+    required: ['file_path'],
+    additionalProperties: false,
+  },
+  isReadOnly: () => true,
+  isConcurrencySafe: () => true,
+  renderCall(input) {
+    const range =
+      input?.offset || input?.limit
+        ? `:${input.offset ?? 1}${input.limit ? `-${(input.offset ?? 1) + input.limit - 1}` : ''}`
+        : '';
+    return `Read(${displayPath(input?.file_path)}${range})`;
+  },
+  ruleContent(input) {
+    return input?.file_path;
+  },
+  validate(input) {
+    if (!input || typeof input.file_path !== 'string' || !input.file_path.trim()) return 'file_path is required';
+    for (const k of ['offset', 'limit'] as const) {
+      const v = input[k];
+      if (v !== undefined && v !== null && (typeof v !== 'number' || !Number.isFinite(v) || v < 0)) return `${k} must be a non-negative number`;
+    }
+    return undefined;
+  },
+  async call(input, ctx: ToolContext): Promise<ToolResult> {
+    noteContext(ctx);
+    const abs = resolvePath(input.file_path, ctx.getCwd());
+    let st: fs.Stats;
+    try {
+      st = await fs.promises.stat(abs);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') {
+        // Suggest a near-miss in the same directory, if any.
+        let hint = '';
+        try {
+          const dir = path.dirname(abs);
+          const base = path.basename(abs).toLowerCase();
+          const stem = base.replace(/\.[^.]+$/, '');
+          const near = fs.readdirSync(dir).find((n) => n.toLowerCase() === base || n.toLowerCase().replace(/\.[^.]+$/, '') === stem);
+          if (near) hint = ` Did you mean ${path.join(dir, near)}?`;
+        } catch {
+          /* ignore */
+        }
+        return errorResult(`File does not exist: ${abs}.${hint} Current working directory: ${ctx.getCwd()}`, 'File not found');
+      }
+      return errorResult(`Cannot access ${abs}: ${(e as Error).message}`);
+    }
+    if (st.isDirectory()) return errorResult(`${abs} is a directory, not a file. Use LS to list its contents.`, 'Is a directory');
+    if (!st.isFile()) return errorResult(`${abs} is not a regular file.`);
+
+    const ext = path.extname(abs).toLowerCase();
+
+    // Images
+    const media = IMAGE_TYPES[ext];
+    if (media) {
+      if (st.size > MAX_IMAGE_BYTES) {
+        return errorResult(`Image ${abs} is ${(st.size / 1024 / 1024).toFixed(1)} MB, above the ${MAX_IMAGE_BYTES / 1024 / 1024} MB limit. Resize it first (e.g. with ImageMagick via Bash).`);
+      }
+      const data = await fs.promises.readFile(abs);
+      ctx.readFileState.set(abs, st.mtimeMs);
+      const blocks: Array<TextBlock | ImageBlock> = [
+        { type: 'text', text: `Image file ${abs} (${media}, ${(st.size / 1024).toFixed(1)} KB)` },
+        { type: 'image', source: { type: 'base64', media_type: media, data: data.toString('base64') } },
+      ];
+      return { content: blocks, display: { summary: `Read image (${(st.size / 1024).toFixed(1)} KB)` } };
+    }
+
+    // PDFs
+    if (ext === '.pdf') {
+      try {
+        const text = await runPdftotext(abs, ctx.signal);
+        ctx.readFileState.set(abs, st.mtimeMs);
+        if (!text.trim()) return textResult(`<notice>${abs} contains no extractable text (it may be a scanned PDF).</notice>`, 'No text in PDF');
+        const pages = text.split('\f').length;
+        const w = windowLines(text.replace(/\f/g, '\n'), input.offset, input.limit, abs);
+        return textResult(`PDF ${abs} (${pages} page${pages === 1 ? '' : 's'})\n${w.body}`, `Read ${w.shown} lines from PDF`);
+      } catch (e) {
+        return errorResult((e as Error).message);
+      }
+    }
+
+    if (st.size > MAX_TEXT_BYTES) {
+      return errorResult(`${abs} is ${(st.size / 1024 / 1024).toFixed(0)} MB, too large to read. Use Grep to search it or Bash (head/tail/sed -n) to view parts of it.`);
+    }
+    const buf = await fs.promises.readFile(abs);
+
+    // Notebooks
+    if (ext === '.ipynb') {
+      try {
+        const text = readNotebook(buf.toString('utf8'), abs);
+        ctx.readFileState.set(abs, st.mtimeMs);
+        const cells = (text.match(/<cell index=/g) ?? []).length;
+        return textResult(truncateEnd(text, MAX_OUTPUT_CHARS), `Read notebook (${plural(cells, 'cell')})`);
+      } catch (e) {
+        return errorResult((e as Error).message);
+      }
+    }
+
+    if (looksBinary(buf)) {
+      return errorResult(`${abs} appears to be a binary file and cannot be shown as text. Use Bash (e.g. \`file\`, \`xxd | head\`) to inspect it.`, 'Binary file');
+    }
+
+    ctx.readFileState.set(abs, st.mtimeMs);
+    let text = buf.toString('utf8');
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    if (text.length === 0) {
+      return textResult(`<notice>The file ${abs} exists but is empty.</notice>`, 'Empty file');
+    }
+    const w = windowLines(text, input.offset, input.limit, abs);
+    return textResult(w.body, `Read ${plural(w.shown, 'line')}`);
+  },
+};

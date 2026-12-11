@@ -141,6 +141,10 @@ export interface Config {
   appendSystemPrompt?: string;
   verbose: boolean;
   printMode: boolean;
+  /** (A4, optional) git root or cwd: where project settings / .cracked dirs live */
+  projectRoot?: string;
+  /** (A4, optional) settings files that were found, lowest precedence first (for /status, /doctor) */
+  settingsSources?: Array<{ scope: 'legacy' | 'user' | 'project' | 'local' | 'cli'; path: string; error?: string }>;
 }
 
 // ───────────────────────────── Tools (src/tools) ─────────────────────────────
@@ -242,6 +246,8 @@ export interface HookResult {
   additionalContext?: string;
   /** PreToolUse may force a decision */
   permissionDecision?: 'allow' | 'deny' | 'ask';
+  /** non-blocking hook failures (non-zero exit other than 2, timeouts), for display */
+  errors?: string[];
 }
 export interface HookRunner {
   run(event: HookEvent, payload: Record<string, any>, matchTarget?: string): Promise<HookResult>;
@@ -303,6 +309,8 @@ export interface ExtensionRegistry {
   commands: CommandDef[];
   plugins: PluginDef[];
   outputStyles: OutputStyleDef[];
+  /** (A4, optional) non-fatal load problems (broken frontmatter, bad JSON, ...) */
+  warnings?: string[];
   reload(): Promise<void>;
 }
 
@@ -345,6 +353,8 @@ export interface AgentOptions {
   sessionId: string;
   onPersist?(messages: Message[]): void; // called after each message is appended
   setPermissionMode?(m: PermissionMode): void;
+  /** (A4, optional) stop the tool loop after this many model turns (print mode --max-turns) */
+  maxTurns?: number;
 }
 
 /** Implemented in src/core/agent.ts as `export class Agent implements AgentApi` */
