@@ -1,0 +1,459 @@
+/**
+ * cracked — shared contracts. EVERY module codes against these types.
+ * Do not change a signature here without telling the integrator (it breaks other modules).
+ * Adding optional fields is fine.
+ */
+
+// ───────────────────────────── Messages (wire format: /v1/messages) ─────────────────────────────
+
+export type Role = 'user' | 'assistant';
+
+export interface TextBlock { type: 'text'; text: string }
+export interface ThinkingBlock { type: 'thinking'; thinking: string; signature?: string }
+export interface ImageBlock {
+  type: 'image';
+  source: { type: 'base64'; media_type: string; data: string };
+}
+export interface ToolUseBlock { type: 'tool_use'; id: string; name: string; input: any }
+export interface ToolResultBlock {
+  type: 'tool_result';
+  tool_use_id: string;
+  content: string | Array<TextBlock | ImageBlock>;
+  is_error?: boolean;
+}
+export type ContentBlock = TextBlock | ThinkingBlock | ImageBlock | ToolUseBlock | ToolResultBlock;
+
+export interface Message {
+  role: Role;
+  content: string | ContentBlock[];
+}
+
+export interface Usage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+}
+
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+export interface ToolSchema {
+  name: string;
+  description: string;
+  input_schema: Record<string, any>; // JSON schema, type: 'object'
+}
+
+// ───────────────────────────── API client (src/api) ─────────────────────────────
+
+export interface ModelRequest {
+  model: string;
+  system: string;
+  messages: Message[];
+  tools?: ToolSchema[];
+  maxTokens: number;
+  effort?: Effort;            // client maps to a thinking budget
+  temperature?: number;       // only sent when set
+  signal?: AbortSignal;
+}
+
+/** Normalised streaming events produced by api/client.ts streamMessage(). */
+export type StreamEvent =
+  | { type: 'message_start'; id: string; model: string; usage: Usage }
+  | { type: 'block_start'; index: number; block: ContentBlock }
+  | { type: 'text_delta'; index: number; text: string }
+  | { type: 'thinking_delta'; index: number; text: string }
+  | { type: 'tool_input_delta'; index: number; partialJson: string }
+  | { type: 'block_stop'; index: number; block: ContentBlock } // finalised; tool_use input parsed
+  | { type: 'message_stop'; stopReason: string | null; usage: Usage };
+
+export interface AssistantResult {
+  message: Message;        // role 'assistant', content = finalised blocks
+  stopReason: string | null;
+  usage: Usage;
+}
+
+// ───────────────────────────── Configuration (src/config) ─────────────────────────────
+
+export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
+
+export interface HookCommand { type: 'command'; command: string; timeout?: number /* seconds */ }
+export interface HookMatcher { matcher?: string; hooks: HookCommand[] }
+export type HookEvent =
+  | 'PreToolUse' | 'PostToolUse' | 'UserPromptSubmit' | 'Stop' | 'SubagentStop'
+  | 'Notification' | 'SessionStart' | 'SessionEnd' | 'PreCompact';
+
+export interface McpServerConfig {
+  type?: 'stdio' | 'http' | 'sse';
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
+}
+
+/** Merged settings (user < project < local < CLI flags). All fields optional in files. */
+export interface Settings {
+  model?: string;              // alias (v1/large/v2/flash) or provider id
+  smallModel?: string;         // used for compaction summaries, titles, web-fetch digest
+  effort?: Effort;
+  temperature?: number;
+  maxOutputTokens?: number;
+  autoCompact?: boolean;       // default true
+  autoCompactPct?: number;     // % of context window at which to compact; default 80
+  permissions?: {
+    defaultMode?: PermissionMode;
+    allow?: string[];          // rules like "Bash(git status:*)", "Edit", "Read(src/**)", "mcp__srv__tool"
+    deny?: string[];
+    ask?: string[];
+    additionalDirectories?: string[];
+  };
+  hooks?: Partial<Record<HookEvent, HookMatcher[]>>;
+  mcpServers?: Record<string, McpServerConfig>;
+  enabledPlugins?: Record<string, boolean>; // "name@marketplace" or "name" -> enabled
+  statusLine?: { type: 'command'; command: string; padding?: number };
+  outputStyle?: string;
+  env?: Record<string, string>;
+  theme?: 'dark' | 'light';
+  showThinking?: boolean;
+  verbose?: boolean;
+  includeCoAuthoredBy?: boolean;
+  cleanupPeriodDays?: number;
+  [k: string]: unknown;
+}
+
+export interface ModelInfo { id: string; alias?: string; label: string; contextWindow: number; defaultEffort: Effort }
+
+export interface Config {
+  appName: 'cracked';
+  version: string;
+  apiUrl: string;              // https://api.abliteration.ai
+  apiKey: string;              // never log/print
+  homeDir: string;             // ~/.cracked  (shared state: CRACKED.md, projects/<slug>/memory, legacy plugins)
+  stateDir: string;            // ~/.cracked/agent (this app's own settings.json, sessions, history, plugins, skills, agents, commands)
+  cwd: string;
+  model: string;               // resolved provider id
+  smallModel: string;          // resolved provider id
+  effort: Effort;
+  models: ModelInfo[];
+  settings: Settings;          // merged
+  permissionMode: PermissionMode;
+  systemPromptFile: string;    // ~/.cracked/CRACKED.md
+  appendSystemPrompt?: string;
+  verbose: boolean;
+  printMode: boolean;
+}
+
+// ───────────────────────────── Tools (src/tools) ─────────────────────────────
+
+export interface PermissionRequest {
+  toolName: string;
+  input: any;
+  title: string;            // e.g. "Bash command"
+  summary: string;          // e.g. "git push origin main"
+  detail?: string;          // e.g. unified diff for edits, full command text
+  suggestedRule?: string;   // rule to persist on "always allow", e.g. "Bash(git push:*)"
+}
+export type PermissionDecision =
+  | { behavior: 'allow'; remember?: 'session' | 'project' | 'user' }
+  | { behavior: 'deny'; feedback?: string };
+
+export interface TodoItem { content: string; status: 'pending' | 'in_progress' | 'completed'; activeForm?: string }
+
+export interface ToolDisplay {
+  /** short result line shown under the tool call, e.g. "Read 120 lines" */
+  summary?: string;
+  /** optional longer body (collapsed by default in UI) */
+  body?: string;
+  /** unified diff for file edits (UI renders coloured) */
+  diff?: string;
+}
+
+export interface ToolResult {
+  content: string | Array<TextBlock | ImageBlock>;
+  isError?: boolean;
+  display?: ToolDisplay;
+}
+
+export interface ToolContext {
+  config: Config;
+  getCwd(): string;
+  setCwd(dir: string): void;
+  signal: AbortSignal;
+  /** files read this session: abs path -> mtimeMs at read time (Edit/Write require a prior Read) */
+  readFileState: Map<string, number>;
+  todos: { get(): TodoItem[]; set(t: TodoItem[]): void };
+  /** emit progress lines while a tool runs (e.g. bash output tail, subagent activity) */
+  onProgress?(text: string): void;
+  /** run a sub-agent (implemented by core; used by the Task tool) */
+  runSubagent?(opts: SubagentRunOptions): Promise<string>;
+  /** extensions registry (skills for the Skill tool) */
+  extensions?: ExtensionRegistry;
+  /** permission mode switch (ExitPlanMode tool) */
+  setPermissionMode?(m: PermissionMode): void;
+  /** whether this tool context belongs to a subagent */
+  isSubagent?: boolean;
+  agentId?: string;
+}
+
+export interface Tool<I = any> {
+  name: string;
+  /** model-facing description */
+  description: string;
+  inputSchema: Record<string, any>;
+  /** true if it never mutates anything (auto-allowed in default mode) */
+  isReadOnly(input: I): boolean;
+  /** concurrency-safe tools in one assistant turn may run in parallel */
+  isConcurrencySafe?(input: I): boolean;
+  /** UI label, e.g. Read(src/app.ts) or Bash(npm test) */
+  renderCall(input: I): string;
+  /** build the permission request shown to the user */
+  permissionRequest?(input: I, ctx: ToolContext): Promise<PermissionRequest> | PermissionRequest;
+  /** permission matching content for rules: Bash->command, Edit/Write/Read->path, WebFetch->"domain:host" */
+  ruleContent?(input: I): string | undefined;
+  /** optional validation before permission check; return error string to reject */
+  validate?(input: I, ctx: ToolContext): Promise<string | undefined> | string | undefined;
+  call(input: I, ctx: ToolContext): Promise<ToolResult>;
+  /** hide from model unless enabled */
+  isEnabled?(config: Config): boolean;
+}
+
+// ───────────────────────────── Permissions (src/permissions) ─────────────────────────────
+
+export interface PermissionManager {
+  mode: PermissionMode;
+  setMode(m: PermissionMode): void;
+  /** decide without asking */
+  check(tool: Tool, input: any, ctx: ToolContext): 'allow' | 'deny' | 'ask';
+  /** add a rule (persist to settings file when scope != session) */
+  addRule(kind: 'allow' | 'deny', rule: string, scope: 'session' | 'project' | 'user'): void;
+  rules(): { allow: string[]; deny: string[]; ask: string[] };
+}
+
+/** UI supplies this; core calls it when check() === 'ask'. */
+export type AskPermissionFn = (req: PermissionRequest) => Promise<PermissionDecision>;
+
+// ───────────────────────────── Hooks (src/core/hooks.ts) ─────────────────────────────
+
+export interface HookResult {
+  /** block the action; reason fed back to model (PreToolUse/UserPromptSubmit/Stop) */
+  block?: boolean;
+  reason?: string;
+  /** extra context appended (UserPromptSubmit/SessionStart/PostToolUse) */
+  additionalContext?: string;
+  /** PreToolUse may force a decision */
+  permissionDecision?: 'allow' | 'deny' | 'ask';
+}
+export interface HookRunner {
+  run(event: HookEvent, payload: Record<string, any>, matchTarget?: string): Promise<HookResult>;
+}
+
+// ───────────────────────────── Extensions: skills, agents, commands, plugins (src/extensions) ─────
+
+export interface SkillDef {
+  name: string;               // plugin skills namespaced "plugin:skill"
+  description: string;
+  path: string;               // abs path to SKILL.md
+  dir: string;
+  source: 'user' | 'project' | 'plugin' | 'builtin';
+  plugin?: string;
+  allowedTools?: string[];
+  /** lazy: full markdown body (frontmatter stripped) */
+  load(): Promise<string>;
+}
+
+export interface AgentDef {
+  name: string;               // "general-purpose", "Explore", "plugin:agent"
+  description: string;        // when to use (shown to model in Task tool description)
+  tools?: string[];           // undefined = all tools except Task
+  model?: string;             // alias or 'inherit'
+  systemPrompt: string;
+  source: 'builtin' | 'user' | 'project' | 'plugin';
+  plugin?: string;
+}
+
+export interface CommandDef {
+  name: string;               // custom markdown command "/name" or "plugin:name"
+  description: string;
+  argumentHint?: string;
+  allowedTools?: string[];
+  model?: string;
+  path: string;
+  source: 'user' | 'project' | 'plugin';
+  plugin?: string;
+  /** expand $ARGUMENTS / $1.. / !`cmd` / @file into the prompt text */
+  render(args: string, cwd: string): Promise<string>;
+}
+
+export interface PluginDef {
+  name: string;
+  marketplace?: string;
+  version?: string;
+  root: string;
+  description?: string;
+  enabled: boolean;
+  hooks?: Partial<Record<HookEvent, HookMatcher[]>>;
+  mcpServers?: Record<string, McpServerConfig>;
+}
+
+export interface OutputStyleDef { name: string; description: string; prompt: string; source: string }
+
+export interface ExtensionRegistry {
+  skills: SkillDef[];
+  agents: AgentDef[];
+  commands: CommandDef[];
+  plugins: PluginDef[];
+  outputStyles: OutputStyleDef[];
+  reload(): Promise<void>;
+}
+
+export interface SubagentRunOptions {
+  agentType: string;          // AgentDef.name
+  description: string;        // 3-5 word label
+  prompt: string;
+  model?: string;
+  signal: AbortSignal;
+  onEvent?: (e: AgentEvent) => void;
+}
+
+// ───────────────────────────── Agent loop (src/core) ─────────────────────────────
+
+export type AgentEvent =
+  | { type: 'turn_start' }
+  | { type: 'text_delta'; text: string }
+  | { type: 'thinking_delta'; text: string }
+  | { type: 'assistant_message'; message: Message }           // finalised assistant message
+  | { type: 'tool_start'; id: string; name: string; input: any; label: string }
+  | { type: 'tool_progress'; id: string; text: string }
+  | { type: 'tool_end'; id: string; name: string; result: ToolResult; durationMs: number }
+  | { type: 'usage'; usage: Usage; contextTokens: number; contextWindow: number; costUsd: number }
+  | { type: 'compact_start'; auto: boolean }
+  | { type: 'compact_end'; summary: string; tokensBefore: number; tokensAfter: number }
+  | { type: 'retry'; attempt: number; delayMs: number; error: string }
+  | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string }
+  | { type: 'hook'; event: HookEvent; text: string; blocked?: boolean }
+  | { type: 'turn_end'; stopReason: string | null; interrupted: boolean };
+
+export interface AgentOptions {
+  config: Config;
+  tools: Tool[];
+  permissions: PermissionManager;
+  askPermission: AskPermissionFn;
+  hooks: HookRunner;
+  extensions: ExtensionRegistry;
+  systemPrompt: string;
+  messages?: Message[];        // resumed history
+  sessionId: string;
+  onPersist?(messages: Message[]): void; // called after each message is appended
+  setPermissionMode?(m: PermissionMode): void;
+}
+
+/** Implemented in src/core/agent.ts as `export class Agent implements AgentApi` */
+export interface AgentApi {
+  readonly sessionId: string;
+  messages: Message[];
+  model: string;
+  effort: Effort;
+  todos: TodoItem[];
+  totalCostUsd: number;
+  totalUsage: Usage;
+  contextTokens: number;       // last known prompt size
+  contextWindow: number;
+  /** run one user turn to completion (tool loop). Resolves at turn_end. */
+  run(input: string | ContentBlock[], onEvent: (e: AgentEvent) => void, signal: AbortSignal): Promise<void>;
+  /** summarise history and replace it */
+  compact(onEvent: (e: AgentEvent) => void, instructions?: string, signal?: AbortSignal): Promise<void>;
+  clear(): void;
+  setModel(modelOrAlias: string): void;
+  setEffort(e: Effort): void;
+  setSystemPrompt(p: string): void;
+  /** replace the tool list (e.g. after MCP servers connect) */
+  setTools(tools: Tool[]): void;
+}
+
+// ───────────────────────────── Sessions (src/session) ─────────────────────────────
+
+export interface SessionMeta {
+  id: string;
+  cwd: string;
+  title: string;               // first user prompt, trimmed
+  createdAt: string;
+  updatedAt: string;
+  messageCount: number;
+  model: string;
+  path: string;
+}
+
+export interface SessionStore {
+  create(cwd: string): string;                       // returns new session id
+  save(id: string, messages: Message[], meta?: Partial<SessionMeta>): void; // persist full list (atomic)
+  load(id: string): Message[];
+  list(cwd?: string): SessionMeta[];                  // newest first
+  latest(cwd: string): SessionMeta | undefined;
+}
+
+// ───────────────────────────── Slash commands (src/commands) ─────────────────────────────
+
+export type CommandResult =
+  | { type: 'text'; text: string }                    // show to user (not sent to model)
+  | { type: 'prompt'; text: string; label?: string }  // submit to the model as a user turn
+  | { type: 'clear' }
+  | { type: 'exit' }
+  | { type: 'picker'; picker: 'model' | 'resume' | 'effort' | 'permissions' | 'agents' | 'mcp' | 'config' | 'help' | 'skills' | 'plugins' | 'hooks' }
+  | { type: 'none' };
+
+export interface CommandContext {
+  agent: AgentApi;
+  config: Config;
+  permissions: PermissionManager;
+  extensions: ExtensionRegistry;
+  sessions: SessionStore;
+  mcp?: McpManager;
+  commands: SlashCommand[];
+  /** UI hooks */
+  setPermissionMode(m: PermissionMode): void;
+  resumeSession(id: string): void;
+  reloadSystemPrompt(): Promise<void>;
+  signal: AbortSignal;
+  onEvent(e: AgentEvent): void; // for commands that run the model (e.g. /compact)
+}
+
+export interface SlashCommand {
+  name: string;
+  aliases?: string[];
+  description: string;
+  argumentHint?: string;
+  hidden?: boolean;
+  run(args: string, ctx: CommandContext): Promise<CommandResult>;
+}
+
+// ───────────────────────────── MCP (src/mcp) ─────────────────────────────
+
+export interface McpServerStatus { name: string; status: 'connecting' | 'connected' | 'failed' | 'disabled'; error?: string; toolCount: number; source: string }
+export interface McpManager {
+  start(): Promise<void>;          // connect all configured servers (settings + project .mcp.json + plugins)
+  tools(): Tool[];                 // adapted tools named mcp__<server>__<tool>
+  status(): McpServerStatus[];
+  reconnect(name: string): Promise<void>;
+  close(): Promise<void>;
+}
+
+// ───────────────────────────── Interactive UI wiring (src/ui, built by src/main.ts) ─────────────────────────────
+
+export interface AppDeps {
+  config: Config;
+  agent: AgentApi;
+  permissions: PermissionManager;
+  extensions: ExtensionRegistry;
+  sessions: SessionStore;
+  mcp: McpManager;
+  commands: SlashCommand[];             // builtin + custom markdown + plugin commands
+  hooks: HookRunner;
+  /** UI registers its permission dialog here; the agent's askPermission forwards to it */
+  setPermissionAsker(fn: AskPermissionFn): void;
+  /** replace the live agent (resume / clear-with-new-session); returns the new one */
+  switchSession(id: string | null): AgentApi;
+  reloadSystemPrompt(): Promise<void>;
+  /** prompt history for up-arrow, newest last */
+  history: { load(): string[]; append(entry: string): void };
+  initialPrompt?: string;
+}
