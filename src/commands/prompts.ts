@@ -57,7 +57,8 @@ Read surrounding code where you need context before judging a change. For each f
   let diff: string | undefined;
   if (t) {
     range = `the changes on the current branch relative to \`${t}\``;
-    diff = git(cwd, ['diff', '--stat', '--patch', `${t}...HEAD`]);
+    // a target starting with '-' would be read by git as an option (e.g. --output=<file>)
+    diff = t.startsWith('-') ? undefined : git(cwd, ['diff', '--stat', '--patch', `${t}...HEAD`]);
     if (diff === undefined) range = `the changes relative to \`${t}\` (run \`git diff ${t}...HEAD\` yourself; it failed to run here)`;
   } else {
     range = 'the pending changes in the working tree (staged and unstaged, against HEAD)';
