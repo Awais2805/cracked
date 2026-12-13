@@ -114,7 +114,9 @@ function matchingLines(content: string, lines: string[], re: RegExp, multiline: 
   while ((m = g.exec(content)) !== null) {
     const a = lineOf(m.index);
     const b = lineOf(m.index + Math.max(0, m[0].length - 1));
-    for (let l = a; l <= b; l++) set.add(l);
+    // A match at the very end of a file that ends in "\n" maps to the empty line after it, which
+    // is not a real line (it was popped from `lines`); clamp to the last real line.
+    for (let l = a; l <= Math.min(b, lines.length - 1); l++) set.add(l);
     if (m[0].length === 0) g.lastIndex++;
     if (++guard > 100_000) break;
   }
