@@ -64,7 +64,7 @@ const PRICING: Record<string, Pricing> = {
 
 /** Map an alias (v1/large/v2/flash, case-insensitive) or id to a provider id. Unknown strings pass through. */
 export function resolveModel(aliasOrId: string): string {
-  const key = (aliasOrId ?? '').trim();
+  const key = typeof aliasOrId === 'string' ? aliasOrId.trim() : '';
   if (!key) return DEFAULT_MODEL;
   const lower = key.toLowerCase();
   if (lower === 'default') return DEFAULT_MODEL;
@@ -81,7 +81,8 @@ export function modelInfo(id: string): ModelInfo {
 }
 
 export function costUsd(model: string, u: Usage): number {
-  const p = PRICING[resolveModel(model)] ?? DEFAULT_PRICING;
+  const id = resolveModel(model);
+  const p = Object.hasOwn(PRICING, id) ? PRICING[id] : DEFAULT_PRICING;
   const n = (x: number | undefined) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
   return (
     n(u.input_tokens) * p.input +

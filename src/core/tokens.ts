@@ -23,7 +23,7 @@ function blockChars(b: ContentBlock | undefined | null): { chars: number; images
       if (typeof b.content === 'string') return { chars: b.content.length + 20, images: 0 };
       let chars = 20;
       let images = 0;
-      for (const c of b.content ?? []) {
+      for (const c of Array.isArray(b.content) ? b.content : []) {
         const r = blockChars(c);
         chars += r.chars;
         images += r.images;
@@ -54,7 +54,7 @@ export function estimateTokens(input: string | Message | Message[] | ContentBloc
     if (isMessage(item)) {
       overhead += MESSAGE_OVERHEAD;
       if (typeof item.content === 'string') chars += item.content.length;
-      else for (const b of item.content ?? []) {
+      else for (const b of Array.isArray(item.content) ? item.content : []) {
         const r = blockChars(b);
         chars += r.chars;
         images += r.images;
