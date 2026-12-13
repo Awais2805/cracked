@@ -159,6 +159,31 @@ export function repairHistory(messages: Message[]): Message[] {
   return out;
 }
 
+let syntheticIdCounter = 0;
+
+/**
+ * Give every tool_use in `blocks` an id that is a non-empty string and unique across `history` and
+ * the message itself. Models behind compatible APIs sometimes omit ids or reuse them (e.g. `call_0`),
+ * which would pair tool_results ambiguously and make the provider reject every later request.
+ */
+export function ensureUniqueToolUseIds(blocks: ContentBlock[], history: Message[]): ContentBlock[] {
+  const seen = new Set<string>();
+  for (const m of history) {
+    if (m.role !== 'assistant') continue;
+    for (const b of blocksOf(m)) if (b.type === 'tool_use' && typeof b.id === 'string') seen.add(b.id);
+  }
+  return blocks.map((b) => {
+    if (b.type !== 'tool_use') return b;
+    let id = b.id;
+    if (typeof id !== 'string' || !id || seen.has(id)) {
+      do id = `toolu_cracked_${Date.now().toString(36)}_${(++syntheticIdCounter).toString(36)}`; while (seen.has(id));
+      b = { ...b, id };
+    }
+    seen.add(id);
+    return b;
+  });
+}
+
 const JSON_TYPES: Record<string, (v: unknown) => boolean> = {
   string: (v) => typeof v === 'string',
   number: (v) => typeof v === 'number' && Number.isFinite(v),
@@ -413,7 +438,7 @@ export class Agent implements AgentApi {
       }
 
       if (outcome.aborted) {
-        const partial = outcome.partial ?? [];
+        const partial = ensureUniqueToolUseIds(outcome.partial ?? [], this.messages);
         if (partial.length) {
           const msg: Message = { role: 'assistant', content: partial };
           this.append(msg);
@@ -427,7 +452,7 @@ export class Agent implements AgentApi {
       }
 
       const result = outcome.result!;
-      const assistant: Message = { role: 'assistant', content: blocksOf(result.message) };
+      const assistant: Message = { role: 'assistant', content: ensureUniqueToolUseIds(blocksOf(result.message), this.messages) };
       this.append(assistant);
       emit({ type: 'assistant_message', message: assistant });
       this.recordUsage(result.usage, this.model, emit);
