@@ -24,10 +24,13 @@ which the API requires; it is confined to src/api/client.ts.
 - `~/.cracked/CRACKED.md`: the base system prompt (identity and rules). Always used verbatim as the first part of the system prompt.
 - `~/.cracked/projects/<cwd-slug>/memory/MEMORY.md`: auto-memory index, loaded into the prompt. The slug is the cwd with `/` replaced by `-` (`/home/ar` → `-home-ar`).
 - `~/.cracked/agent/`: this app's own state (`Config.stateDir`):
-  `settings.json` (user settings), `sessions/<project-slug>/<id>.jsonl`, `history.jsonl` (prompt history),
+  `settings.json` (user settings), `CRACKED.md` (user memory), `sessions/<project-slug>/<id>.jsonl` (+ `<id>.lock` while open),
+  `checkpoints/<id>/` (file snapshots for /rewind), `history.jsonl` (prompt history),
   `skills/<name>/SKILL.md`, `agents/*.md`, `commands/*.md`, `output-styles/*.md`, `plugins/<name>/`, `logs/`.
 - Project level: `<repo>/.cracked/settings.json`, `<repo>/.cracked/settings.local.json`, `<repo>/.cracked/{skills,agents,commands}`,
   `<repo>/.mcp.json`, and the `CRACKED.md` project instruction files (`<dir>/CRACKED.md` and `<dir>/.cracked/CRACKED.md`, walking from the cwd up to /, plus `CRACKED.local.md`).
+  Loading, `@path` imports (depth 5, cycle-safe), on-demand subdirectory memory and quick-add live in `src/prompt/memory.ts`;
+  file-edit checkpoints in `src/session/checkpoints.ts` (main.ts wraps the Read and file-edit tools with both).
 - Legacy plugins: `~/.cracked/plugins/cache/<marketplace>/<plugin>/<version>/` with `skills/`, `agents/`, `commands/`, `hooks/hooks.json`,
   `.mcp.json`, and a manifest at `.claude-plugin/plugin.json` or `plugin.json`. Enabled set: `enabledPlugins` in `~/.cracked/settings.json` (keys `name@marketplace`),
   merged with `enabledPlugins` in our own settings. Pick the highest version directory. `${CLAUDE_PLUGIN_ROOT}` and `${CRACKED_PLUGIN_ROOT}` in hook and MCP commands both expand to the plugin root

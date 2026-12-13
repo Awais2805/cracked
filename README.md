@@ -35,6 +35,7 @@ cracked "add a --json flag"      # interactive, starting with a prompt
 cracked -c                       # continue the latest conversation here
 cracked -r                       # pick an earlier conversation to resume
 cracked -r 3f2a9c1e              # resume by id (a unique prefix is enough)
+cracked -c --fork-session        # continue in a new session copied from the latest one
 
 cracked -p "summarise README.md"                    # print the answer and exit
 git diff | cracked -p "write a commit message"      # stdin is prepended to the prompt
@@ -51,6 +52,7 @@ cracked -p "/review main"                           # slash commands work in pri
 | `--output-format text\|json\|stream-json` | Print-mode output. `json` prints `{type:"result", result, session_id, usage, cost_usd, is_error, ...}`. |
 | `-c, --continue` | Continue the most recent conversation in this directory. |
 | `-r, --resume [id]` | Resume a conversation by id, or choose from a list. |
+| `--fork-session` | With `-c` or `-r`: continue in a new session that starts as a copy; the original is left as it was. |
 | `-m, --model <alias\|id>` | `v1`, `large`, `v2` (default), `flash`, or a provider model id. |
 | `--effort <level>` | Reasoning effort: `low`, `medium`, `high`, `xhigh`, `max`. |
 | `--permission-mode <mode>` | `default`, `acceptEdits`, `plan`, `bypassPermissions`. |
@@ -98,7 +100,7 @@ Keys may be dotted (`permissions.defaultMode`). Values are parsed as JSON when t
 | `/` | Slash commands (with completion) |
 | `@` | Mention a file (its path is completed) |
 | `!` | Bash mode: run a shell command directly |
-| `#` | Add a note to memory |
+| `#` | Add a note to `CRACKED.md` in the current directory |
 | `?` | Show the shortcuts panel |
 
 ## Slash commands
@@ -110,6 +112,9 @@ Keys may be dotted (`permissions.defaultMode`). Values are parsed as JSON when t
 | `/compact [instructions]` | Summarise the conversation to free context |
 | `/model [alias]`, `/effort [level]` | Switch model or effort (no argument opens a picker) |
 | `/resume [id]` (`/continue`) | Resume an earlier conversation |
+| `/rename <title>` | Name the current conversation (the name is shown when resuming) |
+| `/fork [title]` (`/branch`) | Copy the conversation into a new session and continue there |
+| `/rewind [n] [both\|code\|conversation]` (`/checkpoint`) | List the prompts, or go back to prompt `n`: restore files changed since, drop the conversation from there, or both |
 | `/cost` | Token usage and cost for the session |
 | `/context` | How the context window is used (system prompt, tools, messages) |
 | `/status` | Version, model, API host, permission mode, settings files, MCP, extension counts |
@@ -117,8 +122,8 @@ Keys may be dotted (`permissions.defaultMode`). Values are parsed as JSON when t
 | `/permissions` (`/allowed-tools`) | View and edit permission rules |
 | `/agents`, `/skills`, `/plugins`, `/hooks` | Browse extensions; `/plugins` toggles plugins |
 | `/mcp [reconnect <name>]` | MCP server status, reconnect a server |
-| `/memory [edit]` | Instruction and memory files in use; `edit` opens the memory file in `$EDITOR` |
-| `/init` | Analyse the repository and write or update `CRACKED.md` |
+| `/memory [edit\|add] [project\|local\|user\|auto] [note]` | List the memory files in use; `edit` opens one in `$EDITOR` (default `auto`), `add` appends a note (default `project`) |
+| `/init` | Analyse the repository and write or update `CRACKED.md` at the project root |
 | `/review [pr\|branch]` | Code review of pending changes, a branch diff, or a pull request (via `gh`) |
 | `/security-review` | Security review of the pending changes |
 | `/output-style [name]` | Choose an output style (saved in user settings) |
@@ -144,13 +149,23 @@ Custom commands (below) appear in the same list.
 | `<project>/.cracked/settings.json` | Project settings (commit these) |
 | `<project>/.cracked/settings.local.json` | Personal project settings (keep out of git) |
 | `<project>/.mcp.json` | Project MCP servers |
-| `CRACKED.md`, `.cracked/CRACKED.md`, `CRACKED.local.md` | Project instructions, read from every directory between `/` and the cwd |
-| `~/.cracked/projects/<slug>/memory/MEMORY.md` | Memory for a directory (`<slug>` is the path with `/` replaced by `-`) |
-| `~/.cracked/agent/sessions/<slug>/<id>.jsonl` | Saved conversations |
+| `~/.cracked/agent/CRACKED.md` | User memory: your instructions for every project |
+| `CRACKED.md`, `.cracked/CRACKED.md`, `CRACKED.local.md` | Project memory, read from every directory between `/` and the cwd; in subdirectories of the cwd, read when a file there is read |
+| `~/.cracked/projects/<slug>/memory/MEMORY.md` | Auto memory for a directory (`<slug>` is the path with `/` replaced by `-`) |
+| `~/.cracked/agent/sessions/<slug>/<id>.jsonl` | Saved conversations (metadata line with title and todo list, then the messages) |
+| `~/.cracked/agent/sessions/<slug>/<id>.lock` | Marks a conversation as open in a running cracked process |
+| `~/.cracked/agent/checkpoints/<id>/` | File contents saved before each edit, for `/rewind` |
 | `~/.cracked/agent/history.jsonl` | Prompt history |
 
 `<project>` is the git root containing the cwd, or the cwd itself outside git. `CRACKED_HOME` and
 `CRACKED_STATE_DIR` move `~/.cracked` and `~/.cracked/agent` elsewhere.
+
+In short, `~/.cracked/` holds the provider file, the base prompt, auto memory and legacy plugins, and
+`~/.cracked/agent/` holds everything of your own: settings, user memory, skills, agents, commands,
+output styles, plugins, conversations, checkpoints and history. A project's `.cracked/` holds the
+project's settings, skills, agents, commands and optionally its `CRACKED.md`. cracked creates its
+state directories readable only by you (`0700`) and conversation, checkpoint, history and lock files
+as `0600`.
 
 Settings are merged from lowest to highest precedence: legacy, user, project, local, then command
 line flags. Objects merge key by key, permission lists are concatenated (duplicates dropped) and hooks
@@ -298,6 +313,45 @@ instruction text), then select it with `/output-style <name>`.
 
 ### Memory
 
-`CRACKED.md` files hold project instructions; `/init` writes one for you. Per-directory memory lives in
-`~/.cracked/projects/<slug>/memory/MEMORY.md`; type `#` followed by a note to add to it, or run
-`/memory edit`.
+Memory files are markdown instructions added to the system prompt, in this order:
+
+1. **User memory**, `~/.cracked/agent/CRACKED.md`: your preferences for every project.
+2. **Project memory**, from `/` down to the cwd: `CRACKED.md`, `.cracked/CRACKED.md` and
+   `CRACKED.local.md` in each directory (`.local` is for personal notes; keep it out of git). Files
+   closer to the cwd come later and win on conflicts.
+3. **Auto memory**, `~/.cracked/projects/<slug>/memory/MEMORY.md`.
+
+Memory files in subdirectories below the cwd are loaded on demand: the first time a file in such a
+directory is read, that directory's memory files are added to the result of the read.
+
+A memory file can pull in other files with `@path` (relative to the file, absolute, or `~/...`), for
+example `See @docs/conventions.md`. Imports are followed up to 5 levels deep, each file is loaded
+once (so cycles stop), and `@` inside code spans or code blocks, or in the middle of a word such as an
+e-mail address, is not an import.
+
+`/init` analyses the repository and writes `CRACKED.md` at the project root. Typing `#` followed by a
+note at the prompt appends it to `CRACKED.md` in the current directory. `/memory add [target] <note>`
+appends to the project (default), `local`, `user` or `auto` file and reloads the system prompt;
+`/memory edit [target]` opens one in your editor; `/memory` lists every file in use.
+
+### Conversations
+
+Every conversation is saved under its own id, so several cracked processes can run in the same
+directory or in different ones without touching each other's transcripts. A conversation that is
+already open in another running cracked process is not written by two processes: `-c`, `-r` and
+`/resume` continue in a copy instead (`-c` and `-r` print a note; the copy's title ends in "(fork)"). Settings files are updated under a lock, so
+concurrent changes (for example "always allow" from two sessions) are all kept.
+
+- `/clear` starts a new conversation with a new id; the old one stays resumable.
+- Titles default to the first prompt; `/rename` sets one.
+- `/fork` (or `--fork-session` with `-c`/`-r`) copies a conversation, its todo list and its
+  checkpoints into a new one.
+- The todo list is saved with the conversation and comes back when it is resumed.
+- Background shells belong to the conversation that started them: after `/clear` they keep running
+  but are listed (and reachable by the model) again only when that conversation is resumed.
+- `/export [file]` writes the conversation as markdown.
+- Before Write, Edit, MultiEdit or NotebookEdit changes a file, its previous content is saved.
+  `/rewind` lists your prompts; `/rewind <n>` puts the files back as they were before prompt `n`
+  and removes that prompt and everything after it from the conversation (`code` or `conversation`
+  does only one of the two). Changes made by shell commands are not tracked. Conversations and
+  checkpoints older than `cleanupPeriodDays` are deleted at startup.

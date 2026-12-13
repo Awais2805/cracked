@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeFileAtomic } from '../config/paths.js';
 import { projectSlug } from '../prompt/system.js';
-import type { Message, SessionMeta, SessionStore } from '../types.js';
+import type { Message, SessionMeta, SessionStore, TodoItem } from '../types.js';
 
 const TITLE_MAX = 80;
 const HEAD_CHUNK = 64 * 1024;
@@ -24,7 +24,36 @@ export interface SessionStoreExt extends SessionStore {
   resolveId(idOrPrefix: string, cwd?: string): string | undefined;
   /** delete sessions older than `days`; returns how many were removed */
   cleanup(days: number): number;
+  /** the full metadata record of a session (todos included) */
+  meta(id: string): SessionMeta | undefined;
+  /** give a session a title of the user's choosing */
+  rename(id: string, title: string): void;
+  /** copy a saved session (transcript, todos, title) to a new id and return that id */
+  fork(id: string, cwd?: string): string;
+  /**
+   * Mark a session as open in this process. Returns false when another live cracked process holds
+   * it (two writers would overwrite each other's transcript). A lock left by a dead process is taken over.
+   */
+  claim(id: string): boolean;
+  /** drop this process's claim on a session */
+  release(id: string): void;
+  /** pid of the live process holding a session, if it is not this one */
+  heldBy(id: string): number | undefined;
 }
+
+function pidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err: any) {
+    return err?.code === 'EPERM';
+  }
+}
+
+/** claims of this process, released on exit */
+const claimed = new Set<string>();
+let exitHook = false;
 
 function sessionsRoot(stateDir: string): string {
   return path.join(stateDir, 'sessions');
@@ -89,6 +118,9 @@ function readMeta(file: string): SessionMeta | undefined {
       messageCount: Number(rec.messageCount ?? 0),
       model: String(rec.model ?? ''),
       path: file,
+      ...(Array.isArray(rec.todos) && rec.todos.length ? { todos: rec.todos as TodoItem[] } : {}),
+      ...(typeof rec.forkedFrom === 'string' ? { forkedFrom: rec.forkedFrom } : {}),
+      ...(rec.customTitle === true ? { customTitle: true } : {}),
     };
   } catch {
     return undefined;
@@ -119,6 +151,12 @@ export function createSessionStore(stateDir: string): SessionStoreExt {
       if (fs.existsSync(f)) return f;
     }
     return k?.file;
+  };
+
+  /** `<id>.lock` beside the transcript (the directory follows the session's cwd) */
+  const lockPath = (id: string): string => {
+    const file = findFile(id) ?? path.join(root, projectSlug(process.cwd()), `${id}.jsonl`);
+    return file.replace(/\.jsonl$/, '.lock');
   };
 
   const listDir = (dir: string): SessionMeta[] => {
@@ -173,6 +211,7 @@ export function createSessionStore(stateDir: string): SessionStoreExt {
       m.messageCount = messages.length;
       // the title is the first prompt; once set it survives compaction, which replaces that prompt
       if (!meta?.title) m.title = m.title || titleFrom(messages);
+      if (Array.isArray(m.todos) && !m.todos.length) delete m.todos;
       const record: MetaRecord = { type: 'meta', version: 1, ...m };
       const lines = [JSON.stringify(record), ...messages.map((message) => JSON.stringify({ type: 'message', message }))];
       // transcripts can hold secrets: keep new session dirs private to the owner
@@ -239,6 +278,80 @@ export function createSessionStore(stateDir: string): SessionStoreExt {
       return undefined;
     },
 
+    meta(id: string): SessionMeta | undefined {
+      const file = findFile(id);
+      const k = known.get(id);
+      if (k && file) return { ...k.meta, path: file };
+      return file ? readMeta(file) : undefined;
+    },
+
+    rename(id: string, title: string): void {
+      const t = title.replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX);
+      if (!t) throw new Error('empty title');
+      const file = findFile(id);
+      const messages = file && fs.existsSync(file) ? store.load(id) : [];
+      store.save(id, messages, { title: t, customTitle: true });
+    },
+
+    fork(id: string, cwd?: string): string {
+      const src = store.meta(id);
+      if (!src) throw new Error(`session not found: ${id}`);
+      const messages = store.load(id);
+      const newId = store.create(cwd ?? src.cwd);
+      const title = src.title ? `${src.title.slice(0, TITLE_MAX - 7)} (fork)` : '';
+      store.save(newId, messages, {
+        model: src.model,
+        forkedFrom: id,
+        ...(title ? { title } : {}),
+        ...(src.todos ? { todos: src.todos } : {}),
+      });
+      return newId;
+    },
+
+    claim(id: string): boolean {
+      if (store.heldBy(id) !== undefined) return false;
+      const file = lockPath(id);
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+        writeFileAtomic(file, String(process.pid), 0o600);
+      } catch {
+        return true; // locking is best effort; an unwritable dir also fails the save, which warns
+      }
+      claimed.add(file);
+      if (!exitHook) {
+        exitHook = true;
+        process.once('exit', () => {
+          for (const f of claimed) {
+            try {
+              if (fs.readFileSync(f, 'utf8').trim() === String(process.pid)) fs.unlinkSync(f);
+            } catch {
+              /* gone */
+            }
+          }
+        });
+      }
+      return true;
+    },
+
+    release(id: string): void {
+      const file = lockPath(id);
+      claimed.delete(file);
+      try {
+        if (fs.readFileSync(file, 'utf8').trim() === String(process.pid)) fs.unlinkSync(file);
+      } catch {
+        /* not held */
+      }
+    },
+
+    heldBy(id: string): number | undefined {
+      try {
+        const pid = Number(fs.readFileSync(lockPath(id), 'utf8').trim());
+        return pid !== process.pid && pidAlive(pid) ? pid : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+
     cleanup(days: number): number {
       if (!Number.isFinite(days) || days <= 0) return 0;
       const cutoff = Date.now() - days * 86_400_000;
@@ -253,6 +366,16 @@ export function createSessionStore(stateDir: string): SessionStoreExt {
         }
         for (const n of names) {
           const orphan = ORPHAN_TMP.test(n);
+          if (n.endsWith('.lock')) {
+            // a lock whose transcript is gone and whose process is dead
+            const f = path.join(dir, n);
+            try {
+              if (!fs.existsSync(f.replace(/\.lock$/, '.jsonl')) && !pidAlive(Number(fs.readFileSync(f, 'utf8').trim()))) fs.unlinkSync(f);
+            } catch {
+              /* raced */
+            }
+            continue;
+          }
           if (!orphan && !n.endsWith('.jsonl')) continue;
           const f = path.join(dir, n);
           try {

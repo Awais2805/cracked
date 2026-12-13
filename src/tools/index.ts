@@ -19,7 +19,7 @@ import { webSearchTool } from './webSearch.js';
 import { writeTool } from './write.js';
 
 export { setAgentCatalog, setSkillCatalog, setCatalogsFromExtensions, getAgentCatalog, getSkillCatalog } from './catalog.js';
-export { listShells, killAllShells, killShell, type BackgroundShell } from './shells.js';
+export { listShells, killAllShells, killShell, setShellOwner, type BackgroundShell } from './shells.js';
 export { isReadOnlyCommand, parseCommand, suggestBashRule } from './bashParse.js';
 export { renderTodos } from './todoWrite.js';
 export { setDisplayCwd } from './util.js';

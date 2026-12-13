@@ -148,12 +148,29 @@ export interface BackgroundShell {
   /** characters dropped from `unread` because nobody read them in time */
   droppedUnread: number;
   totalChars: number;
+  /** the session that started it (see setShellOwner) */
+  owner?: string;
 }
 
 const MAX_UNREAD = 1_000_000;
 const shells = new Map<string, BackgroundShell>();
 let shellCounter = 0;
 let exitHookInstalled = false;
+/** the live session; shells started by other sessions of this process are hidden from it */
+let currentOwner: string | undefined;
+
+/**
+ * Tell the registry which session is live. Background shells belong to the session that started
+ * them: BashOutput, KillShell and /bashes only see the live session's shells. Shells of an earlier
+ * session keep running and are visible again when that session is resumed.
+ */
+export function setShellOwner(sessionId: string | undefined): void {
+  currentOwner = sessionId;
+}
+
+function visible(shell: BackgroundShell): boolean {
+  return currentOwner === undefined || shell.owner === undefined || shell.owner === currentOwner;
+}
 
 function installExitHook(): void {
   if (exitHookInstalled) return;
@@ -178,6 +195,7 @@ export function startBackgroundShell(command: string, cwd: string, env: NodeJS.P
     unread: '',
     droppedUnread: 0,
     totalChars: 0,
+    ...(currentOwner !== undefined ? { owner: currentOwner } : {}),
   };
   const append = (s: string) => {
     if (!s) return;
@@ -216,11 +234,12 @@ export function startBackgroundShell(command: string, cwd: string, env: NodeJS.P
 }
 
 export function getShell(id: string): BackgroundShell | undefined {
-  return shells.get(String(id ?? '').trim());
+  const shell = shells.get(String(id ?? '').trim());
+  return shell && visible(shell) ? shell : undefined;
 }
 
 export function listShells(): BackgroundShell[] {
-  return [...shells.values()];
+  return [...shells.values()].filter(visible);
 }
 
 /**

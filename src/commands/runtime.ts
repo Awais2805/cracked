@@ -1,3 +1,4 @@
+import type { CheckpointStore } from '../session/checkpoints.js';
 import type { Tool } from '../types.js';
 
 export interface BackgroundShellInfo {
@@ -22,6 +23,8 @@ export interface RuntimeInfo {
   killBackgroundShell?(id: string): boolean;
   /** absolute path of the live session transcript */
   getTranscriptPath?(): string | undefined;
+  /** file-edit checkpoints of the live session */
+  getCheckpoints?(): CheckpointStore | undefined;
 }
 
 export const runtime: RuntimeInfo = { startedAt: Date.now() };
