@@ -163,14 +163,16 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
   }
 
   // hooks: a stable proxy whose target follows the live session
-  const getHooks = () => mergeHooks(config.settings.hooks, pluginHooks(ext));
+  const getHooks = () => (config.settings.disableAllHooks === true ? {} : mergeHooks(config.settings.hooks, pluginHooks(ext)));
   const makeRunner = (id: string) =>
     createHookRunner(getHooks, { sessionId: id, cwd: config.cwd, transcriptPath: sessions.pathFor(id) });
   let hookRunner = makeRunner(sessionId);
   const hooks: HookRunner = { run: (event: HookEvent, payload: Record<string, any>, target?: string) => hookRunner.run(event, payload, target) };
   const safeHook = async (event: HookEvent, payload: Record<string, any>, runner: HookRunner = hooks): Promise<HookResult> => {
     try {
-      return (await runner.run(event, payload)) ?? {};
+      // SessionStart matchers select on the source, SessionEnd matchers on the reason
+      const target = typeof payload.source === 'string' ? payload.source : typeof payload.reason === 'string' ? payload.reason : undefined;
+      return (await runner.run(event, payload, target)) ?? {};
     } catch (err: any) {
       debug(`${event} hook failed: ${err?.message ?? err}`);
       return {};

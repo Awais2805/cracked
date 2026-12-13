@@ -248,6 +248,14 @@ export interface HookResult {
   permissionDecision?: 'allow' | 'deny' | 'ask';
   /** non-blocking hook failures (non-zero exit other than 2, timeouts), for display */
   errors?: string[];
+  /** {"continue": false}: stop the agent after this point (wins over block, e.g. for Stop hooks) */
+  stop?: boolean;
+  /** shown to the user when stop is set */
+  stopReason?: string;
+  /** {"systemMessage": "..."}: a notice shown to the user (not to the model) */
+  systemMessage?: string;
+  /** PreToolUse hookSpecificOutput.updatedInput: replaces the tool input before it runs */
+  updatedInput?: Record<string, unknown>;
 }
 export interface HookRunner {
   run(event: HookEvent, payload: Record<string, any>, matchTarget?: string): Promise<HookResult>;

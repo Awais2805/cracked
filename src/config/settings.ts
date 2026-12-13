@@ -200,6 +200,7 @@ const KEY_CHECKS: Record<string, [(v: unknown) => boolean, string]> = {
   verbose: [(v) => typeof v === 'boolean', 'true or false'],
   includeCoAuthoredBy: [(v) => typeof v === 'boolean', 'true or false'],
   cleanupPeriodDays: [(v) => isNum(v) && v >= 0, 'a number of days (0 or more)'],
+  disableAllHooks: [(v) => typeof v === 'boolean', 'true or false'],
 };
 
 /**
