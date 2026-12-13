@@ -9,8 +9,10 @@ export type SettingsSourceScope = 'legacy' | SettingsScope;
 export interface SettingsSource {
   scope: SettingsSourceScope;
   path: string;
-  /** set when the file exists but could not be parsed */
+  /** set when the file exists but could not be parsed (the whole file is then ignored) */
   error?: string;
+  /** values that were dropped (wrong type) and unknown keys; the rest of the file still applies */
+  warnings?: string[];
 }
 
 export interface LoadedSettings {
@@ -159,8 +161,111 @@ export function readSettingsFile(file: string): { settings?: Settings; error?: s
     if (!isPlainObject(parsed)) return { exists: true, error: 'top level is not a JSON object' };
     return { exists: true, settings: parsed as Settings };
   } catch (err: any) {
-    return { exists: true, error: `invalid JSON: ${err?.message ?? err}` };
+    return { exists: true, error: `invalid JSON: ${err?.message ?? err}${jsonHint(text)}` };
   }
+}
+
+/** A hint for the two JSON-with-comments habits that plain JSON.parse reports confusingly. */
+function jsonHint(text: string): string {
+  // drop string literals so "http://x" or "a,}" inside values do not trigger a hint
+  const bare = text.replace(/"(?:[^"\\\n]|\\.)*"/g, '""');
+  if (/\/\/|\/\*/.test(bare)) return ' (comments are not allowed in settings files)';
+  if (/,\s*[}\]]/.test(bare)) return ' (trailing commas are not allowed in settings files)';
+  return '';
+}
+
+const PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypassPermissions'];
+const EFFORT_VALUES = ['low', 'medium', 'high', 'xhigh', 'max'];
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/** Top-level keys with their check; the message says what was expected. */
+const KEY_CHECKS: Record<string, [(v: unknown) => boolean, string]> = {
+  model: [(v) => typeof v === 'string', 'a string'],
+  smallModel: [(v) => typeof v === 'string', 'a string'],
+  effort: [(v) => EFFORT_VALUES.includes(v as string), `one of ${EFFORT_VALUES.join(', ')}`],
+  temperature: [isNum, 'a number'],
+  maxOutputTokens: [(v) => isNum(v) && v > 0, 'a positive number'],
+  maxTurns: [(v) => isNum(v) && v > 0, 'a positive number'],
+  autoCompact: [(v) => typeof v === 'boolean', 'true or false'],
+  autoCompactPct: [(v) => isNum(v) && v > 0 && v <= 100, 'a number between 1 and 100'],
+  permissions: [isPlainObject, 'an object'],
+  hooks: [isPlainObject, 'an object'],
+  mcpServers: [isPlainObject, 'an object'],
+  enabledPlugins: [isPlainObject, 'an object'],
+  statusLine: [(v) => isPlainObject(v) && typeof v.command === 'string', 'an object with a string "command"'],
+  outputStyle: [(v) => typeof v === 'string', 'a string'],
+  env: [isPlainObject, 'an object'],
+  theme: [(v) => v === 'dark' || v === 'light', '"dark" or "light"'],
+  showThinking: [(v) => typeof v === 'boolean', 'true or false'],
+  verbose: [(v) => typeof v === 'boolean', 'true or false'],
+  includeCoAuthoredBy: [(v) => typeof v === 'boolean', 'true or false'],
+  cleanupPeriodDays: [(v) => isNum(v) && v >= 0, 'a number of days (0 or more)'],
+};
+
+/**
+ * Drop values of known keys that have the wrong type, so a typo in one key never crashes startup
+ * or silently changes behaviour (e.g. an unknown permission mode). Unknown keys are kept but reported.
+ */
+export function validateSettings(raw: Settings, opts: { reportUnknown?: boolean } = {}): { settings: Settings; warnings: string[] } {
+  const warnings: string[] = [];
+  const out: Settings = {};
+  const show = (v: unknown) => JSON.stringify(v) ?? String(v);
+  for (const [k, v] of Object.entries(raw)) {
+    if (isUnsafeKey(k)) {
+      warnings.push(`"${k}" is not a valid settings key; ignored`);
+      continue;
+    }
+    const check = Object.hasOwn(KEY_CHECKS, k) ? KEY_CHECKS[k] : undefined;
+    if (!check) {
+      if (opts.reportUnknown) warnings.push(`unknown key "${k}"`);
+      out[k] = v;
+      continue;
+    }
+    if (v !== null && !check[0](v)) { // null is kept: it resets the key to its default
+      warnings.push(`"${k}" must be ${check[1]}, got ${show(v)}; ignored`);
+      continue;
+    }
+    out[k] = v;
+  }
+  if (out.permissions) {
+    const perms: Record<string, any> = { ...out.permissions };
+    if (perms.defaultMode !== undefined && !PERMISSION_MODES.includes(perms.defaultMode)) {
+      warnings.push(`"permissions.defaultMode" must be one of ${PERMISSION_MODES.join(', ')}, got ${show(perms.defaultMode)}; ignored`);
+      delete perms.defaultMode;
+    }
+    for (const k of PERMISSION_LIST_KEYS) {
+      const list = perms[k];
+      if (list === undefined) continue;
+      if (!Array.isArray(list)) {
+        warnings.push(`"permissions.${k}" must be a list of strings, got ${show(list)}; ignored`);
+        delete perms[k];
+        continue;
+      }
+      const strings = list.filter((x) => typeof x === 'string');
+      if (strings.length !== list.length) warnings.push(`"permissions.${k}": non-string entries ignored`);
+      perms[k] = strings;
+    }
+    out.permissions = perms as Settings['permissions'];
+  }
+  if (out.mcpServers) {
+    const servers: Record<string, any> = {};
+    for (const [name, cfg] of Object.entries(out.mcpServers)) {
+      if (isPlainObject(cfg)) servers[name] = cfg;
+      else warnings.push(`"mcpServers.${name}" must be an object, got ${show(cfg)}; ignored`);
+    }
+    out.mcpServers = servers;
+  }
+  return { settings: out, warnings };
+}
+
+/** One human-readable line per broken file or dropped value, for startup and /doctor. */
+export function settingsProblems(sources: Array<{ path: string; error?: string; warnings?: string[] }>): string[] {
+  const out: string[] = [];
+  for (const s of sources) {
+    if (s.error) out.push(`${s.path}: ${s.error}; the file is ignored`);
+    for (const w of s.warnings ?? []) out.push(`${s.path}: ${w}`);
+  }
+  return out;
 }
 
 /** Keep only the keys the legacy file shares with us, translating the auto-compact env override. */
@@ -205,9 +310,13 @@ export function loadSettingsDetailed(cwd: string, stateDir: string): LoadedSetti
     seen.add(key);
     const r = readSettingsFile(file);
     if (!r.exists) continue;
-    sources.push({ scope, path: file, ...(r.error ? { error: r.error } : {}) });
-    if (!r.settings) continue;
-    const layer = scope === 'legacy' ? importLegacySettings(r.settings) : r.settings;
+    if (!r.settings) {
+      sources.push({ scope, path: file, ...(r.error ? { error: r.error } : {}) });
+      continue;
+    }
+    const imported = scope === 'legacy' ? importLegacySettings(r.settings) : r.settings;
+    const { settings: layer, warnings } = validateSettings(imported, { reportUnknown: scope !== 'legacy' });
+    sources.push({ scope, path: file, ...(warnings.length ? { warnings } : {}) });
     merged = mergeSettings(merged, layer);
   }
   return { settings: merged, sources };

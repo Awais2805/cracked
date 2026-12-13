@@ -54,7 +54,9 @@ export async function runDoctor(config: Config, ext?: ExtensionRegistry, mcp?: M
   checks.push(
     broken.length
       ? { level: 'fail', name: 'Settings', detail: broken.map((s) => `${s.path}: ${s.error}`).join('; ') }
-      : { level: 'ok', name: 'Settings', detail: sources.length ? `${sources.length} file(s) parsed: ${sources.map((s) => s.path).join(', ')}` : 'no settings files (defaults)' },
+      : sources.some((s) => s.warnings?.length)
+        ? { level: 'warn', name: 'Settings', detail: sources.flatMap((s) => (s.warnings ?? []).map((w) => `${s.path}: ${w}`)).join('; ') }
+        : { level: 'ok', name: 'Settings', detail: sources.length ? `${sources.length} file(s) parsed: ${sources.map((s) => s.path).join(', ')}` : 'no settings files (defaults)' },
   );
 
   checks.push(
