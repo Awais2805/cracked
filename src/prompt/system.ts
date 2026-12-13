@@ -7,7 +7,7 @@ import { startupMemoryFiles } from './memory.js';
 
 const GIT_STATUS_MAX_LINES = 40;
 
-/** The per-project directory name: the cwd with every `/` replaced by `-` (`/home/ar` → `-home-ar`). */
+/** The per-project directory name: the cwd with every `/` replaced by `-` (`/home/user` → `-home-user`). */
 export function projectSlug(cwd: string): string {
   return path.resolve(cwd).replace(/\//g, '-');
 }

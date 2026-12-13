@@ -7,7 +7,7 @@ import { fakeConfig, tmpDir, write } from './helpers.js';
 
 describe('system prompt', () => {
   it('slugs a cwd', () => {
-    expect(projectSlug('/home/ar')).toBe('-home-ar');
+    expect(projectSlug('/home/user')).toBe('-home-user');
     expect(projectSlug('/a/b.c')).toBe('-a-b.c');
   });
 

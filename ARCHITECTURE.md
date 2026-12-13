@@ -22,7 +22,7 @@ which the API requires; it is confined to src/api/client.ts.
 
 ## On-disk layout
 - `~/.cracked/CRACKED.md`: the base system prompt (identity and rules). Always used verbatim as the first part of the system prompt.
-- `~/.cracked/projects/<cwd-slug>/memory/MEMORY.md`: auto-memory index, loaded into the prompt. The slug is the cwd with `/` replaced by `-` (`/home/ar` → `-home-ar`).
+- `~/.cracked/projects/<cwd-slug>/memory/MEMORY.md`: auto-memory index, loaded into the prompt. The slug is the cwd with `/` replaced by `-` (`/home/user` → `-home-user`).
 - `~/.cracked/agent/`: this app's own state (`Config.stateDir`):
   `settings.json` (user settings), `CRACKED.md` (user memory), `sessions/<project-slug>/<id>.jsonl` (+ `<id>.lock` while open),
   `checkpoints/<id>/` (file snapshots for /rewind), `history.jsonl` (prompt history),
