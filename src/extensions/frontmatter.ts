@@ -7,7 +7,8 @@ export interface Parsed {
   warning?: string;
 }
 
-const FENCE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+// The block group is optional (lazily) so an empty `---\n---` frontmatter also matches.
+const FENCE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(?:\r?\n|$)/;
 
 /**
  * Lenient `key: value` reader for frontmatter that is not valid YAML (unquoted colons in
@@ -41,10 +42,12 @@ export function parseFrontmatter(text: string): Parsed {
   const src = text.replace(/^﻿/, '');
   const m = FENCE.exec(src);
   if (!m) return { data: {}, body: src };
-  const block = m[1]!;
+  const block = m[1] ?? '';
   const body = src.slice(m[0].length);
   try {
-    const data = YAML.parse(block);
+    // logLevel 'error': YAML warnings (e.g. unknown tags) would otherwise go to process.emitWarning
+    // and print to stderr underneath the TUI.
+    const data = YAML.parse(block, { logLevel: 'error' });
     if (data === null || data === undefined) return { data: {}, body };
     if (typeof data !== 'object' || Array.isArray(data)) return { data: lenient(block), body, warning: 'frontmatter is not a mapping' };
     return { data: data as Record<string, unknown>, body };
