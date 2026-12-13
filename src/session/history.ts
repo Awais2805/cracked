@@ -95,7 +95,7 @@ export function createPromptHistory(stateDir: string, cwd: string = process.cwd(
       const display = entry.trim();
       if (!display) return;
       try {
-        fs.mkdirSync(stateDir, { recursive: true });
+        fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
         const rec = { display: truncate(display, MAX_ENTRY_CHARS), project, ts: Date.now() };
         // a torn last line (crash mid-write) must not swallow this record too
         const lead = endsMidLine(file) ? '\n' : '';

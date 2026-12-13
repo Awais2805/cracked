@@ -5,7 +5,10 @@ import { costUsd, modelInfo, resolveModel } from '../api/models.js';
 import { expandHome } from '../config/paths.js';
 import { getPath, isUnsafeKey, parseSettingValue, redactSettings, setPath, updateSettingsFile } from '../config/settings.js';
 import { estimateTokens, estimateToolTokens } from '../core/tokens.js';
-import { memoryFilePath, projectInstructionFiles } from '../prompt/system.js';
+import { addMemoryNote, memoryTargetPath, startupMemoryFiles, type MemoryTarget } from '../prompt/memory.js';
+import { memoryFilePath } from '../prompt/system.js';
+import { userPrompts } from '../session/checkpoints.js';
+import type { SessionStoreExt } from '../session/store.js';
 import type { CommandContext, CommandResult, ContentBlock, Effort, Message, SlashCommand } from '../types.js';
 import { agentsCommand } from './agents.js';
 import { formatChecks, runDoctor } from './doctor.js';
@@ -331,29 +334,60 @@ export function builtinCommands(): SlashCommand[] {
     { name: 'hooks', description: 'Show configured hooks', run: async () => ({ type: 'picker', picker: 'hooks' }) },
     {
       name: 'memory',
-      description: 'Show the instruction and memory files in use (edit opens the memory file)',
-      argumentHint: '[edit]',
+      description: 'Show the instruction and memory files in use; edit or add to one',
+      argumentHint: '[edit [project|local|user|auto] | add [project|local|user|auto] <note>]',
       run: async (args, ctx) => {
-        const memFile = memoryFilePath(ctx.config);
-        if (args.trim() === 'edit') {
-          fs.mkdirSync(path.dirname(memFile), { recursive: true });
-          if (!fs.existsSync(memFile)) fs.writeFileSync(memFile, '# Memory\n\n');
-          const err = openInEditor(memFile);
+        const autoFile = memoryFilePath(ctx.config);
+        const m = /^(\S+)?\s*([\s\S]*)$/.exec(args.trim())!;
+        const sub = m[1];
+        let rest = (m[2] ?? '').trim();
+        const takeTarget = (fallback: MemoryTarget): MemoryTarget => {
+          const t = /^(project|local|user|auto)\b\s*/.exec(rest);
+          if (!t) return fallback;
+          rest = rest.slice(t[0].length);
+          return t[1] as MemoryTarget;
+        };
+        if (sub === 'edit') {
+          const target = takeTarget('auto');
+          if (rest) return text('Usage: /memory edit [project|local|user|auto]');
+          const file = memoryTargetPath(ctx.config, target, autoFile);
+          const personal = target !== 'project';
+          fs.mkdirSync(path.dirname(file), { recursive: true, ...(target === 'user' || target === 'auto' ? { mode: 0o700 } : {}) });
+          if (!fs.existsSync(file)) fs.writeFileSync(file, target === 'auto' ? '# Memory\n\n' : '', personal ? { mode: 0o600 } : undefined);
+          const err = openInEditor(file);
           await ctx.reloadSystemPrompt();
-          return text(err ? `Editor problem: ${err}` : `Saved ${memFile}; the system prompt has been reloaded.`);
+          return text(err ? `Editor problem: ${err}` : `Saved ${file}; the system prompt has been reloaded.`);
         }
+        if (sub === 'add') {
+          const target = takeTarget('project');
+          if (!rest) return text('Usage: /memory add [project|local|user|auto] <note>');
+          let file: string;
+          try {
+            file = addMemoryNote(ctx.config, rest, target, autoFile);
+          } catch (err: any) {
+            return text(`Could not save the note: ${err?.message ?? err}`);
+          }
+          await ctx.reloadSystemPrompt();
+          return text(`Added to ${file}.`);
+        }
+        if (sub) return text('Usage: /memory [edit [project|local|user|auto] | add [project|local|user|auto] <note>]');
         const rows: Array<[string, string]> = [];
         const base = fileSize(ctx.config.systemPromptFile);
         rows.push(['base prompt', `${ctx.config.systemPromptFile}${base !== undefined ? ` (${fmtBytes(base)})` : ' (missing)'}`]);
-        for (const f of projectInstructionFiles(ctx.config)) rows.push(['project', `${f.path} (${fmtBytes(Buffer.byteLength(f.content))})`]);
-        const ms = fileSize(memFile);
-        rows.push(['memory', `${memFile}${ms !== undefined ? ` (${fmtBytes(ms)})` : ' (not created yet)'}`]);
+        const files = startupMemoryFiles(ctx.config);
+        for (const f of files) {
+          rows.push([f.kind, `${f.path} (${fmtBytes(Buffer.byteLength(f.content))})${f.importedFrom ? ` <- @import in ${f.importedFrom}` : ''}`]);
+        }
+        if (!files.some((f) => f.kind === 'user')) rows.push(['user', `${memoryTargetPath(ctx.config, 'user', autoFile)} (not created yet)`]);
+        const ms = fileSize(autoFile);
+        rows.push(['auto', `${autoFile}${ms !== undefined ? ` (${fmtBytes(ms)})` : ' (not created yet)'}`]);
         return text(
           [
             'Files loaded into the system prompt:',
             ...rows.map(([k, v]) => `  ${k.padEnd(12)} ${v}`),
             '',
-            `Edit them with your editor ($EDITOR is ${process.env.VISUAL || process.env.EDITOR || 'unset'}), or run /memory edit to open the memory file now.`,
+            'CRACKED.md files in subdirectories are loaded when a file there is read.',
+            `Edit one with /memory edit [project|local|user|auto] (opens $VISUAL/$EDITOR, now ${process.env.VISUAL || process.env.EDITOR || 'unset'}), or add a line with /memory add [target] <note>.`,
           ].join('\n'),
         );
       },
@@ -364,7 +398,7 @@ export function builtinCommands(): SlashCommand[] {
       run: async (_args, ctx) => {
         const root = ctx.config.projectRoot ?? ctx.config.cwd;
         const existing = fs.existsSync(path.join(root, 'CRACKED.md'));
-        return { type: 'prompt', text: initPrompt(existing), label: '/init' };
+        return { type: 'prompt', text: initPrompt(existing, root), label: '/init' };
       },
     },
     {
@@ -466,6 +500,108 @@ export function builtinCommands(): SlashCommand[] {
           return text(`Export failed: ${err?.message ?? err}`);
         }
         return text(`Conversation exported to ${target} (${ctx.agent.messages.length} messages).`);
+      },
+    },
+    {
+      name: 'rename',
+      description: 'Name the current conversation (shown in /resume)',
+      argumentHint: '<title>',
+      run: async (args, ctx) => {
+        const title = args.trim();
+        const store = ctx.sessions as Partial<SessionStoreExt>;
+        if (!title) {
+          const cur = store.meta?.(ctx.agent.sessionId)?.title;
+          return text(cur ? `This conversation is "${cur}". Rename it with /rename <title>.` : 'Usage: /rename <title>');
+        }
+        if (typeof store.rename !== 'function') return text('Renaming is not supported by this session store.');
+        try {
+          store.rename(ctx.agent.sessionId, title);
+        } catch (err: any) {
+          return text(`Could not rename: ${err?.message ?? err}`);
+        }
+        return text(`Conversation renamed to "${store.meta?.(ctx.agent.sessionId)?.title ?? title}".`);
+      },
+    },
+    {
+      name: 'fork',
+      aliases: ['branch'],
+      description: 'Copy this conversation into a new session and continue there (the original stays as it is)',
+      argumentHint: '[title]',
+      run: async (args, ctx) => {
+        const store = ctx.sessions as Partial<SessionStoreExt>;
+        if (typeof store.fork !== 'function') return text('Forking is not supported by this session store.');
+        if (!ctx.agent.messages.length) return text('Nothing to fork yet.');
+        const from = ctx.agent.sessionId;
+        let copy: string;
+        try {
+          ctx.sessions.save(from, ctx.agent.messages, { cwd: ctx.config.cwd, model: ctx.agent.model, todos: ctx.agent.todos });
+          copy = store.fork(from, ctx.config.cwd);
+          if (args.trim()) store.rename?.(copy, args.trim());
+          runtime.getCheckpoints?.()?.copyTo(copy);
+        } catch (err: any) {
+          return text(`Could not fork: ${err?.message ?? err}`);
+        }
+        ctx.resumeSession(copy);
+        return text(`Forked ${from.slice(0, 8)} into ${copy.slice(0, 8)}; you are now in the copy. Return to the original with /resume ${from.slice(0, 8)}.`);
+      },
+    },
+    {
+      name: 'rewind',
+      aliases: ['checkpoint'],
+      description: 'Go back to an earlier prompt: restore the files changed since, the conversation, or both',
+      argumentHint: '[n] [both|code|conversation]',
+      run: async (args, ctx) => {
+        const prompts = userPrompts(ctx.agent.messages);
+        const cps = runtime.getCheckpoints?.();
+        const [nRaw, modeRaw] = args.trim().split(/\s+/).filter(Boolean);
+        if (!nRaw) {
+          if (!prompts.length) return text('Nothing to rewind to yet.');
+          const lines = prompts.map((p, i) => {
+            const changed = cps?.changedSince(p.index, prompts).length ?? 0;
+            const t = p.text.length > 70 ? p.text.slice(0, 69) + '…' : p.text;
+            return `${String(i + 1).padStart(3)}. ${t}${changed ? `  (${changed} file${changed === 1 ? '' : 's'} changed since)` : ''}`;
+          });
+          return text(
+            [
+              'Prompts in this conversation:',
+              ...lines,
+              '',
+              'Rewind with /rewind <n> [both|code|conversation]. "code" restores the files changed by Write, Edit, MultiEdit and',
+              'NotebookEdit since that prompt; "conversation" removes that prompt and everything after it; "both" is the default.',
+              'Changes made through Bash are not tracked.',
+            ].join('\n'),
+          );
+        }
+        const n = Number(nRaw);
+        if (!Number.isInteger(n) || n < 1 || n > prompts.length) return text(`Choose a prompt between 1 and ${prompts.length}; /rewind lists them.`);
+        const mode = (modeRaw ?? 'both').toLowerCase();
+        if (!['both', 'code', 'conversation', 'chat'].includes(mode)) return text('Usage: /rewind <n> [both|code|conversation]');
+        const target = prompts[n - 1]!;
+        const out: string[] = [];
+        if (mode === 'both' || mode === 'code') {
+          if (!cps) {
+            out.push('File checkpoints are not available in this session.');
+          } else {
+            const r = cps.rewindFiles(target.index, prompts);
+            const total = r.restored.length + r.deleted.length;
+            out.push(total || r.failed.length ? `Restored ${total} file${total === 1 ? '' : 's'}.` : 'No files were changed by file tools since that prompt.');
+            for (const f of r.restored) out.push(`  restored ${f}`);
+            for (const f of r.deleted) out.push(`  deleted  ${f} (it did not exist before)`);
+            for (const f of r.failed) out.push(`  could not restore ${f}`);
+          }
+        }
+        if (mode === 'both' || mode === 'conversation' || mode === 'chat') {
+          const id = ctx.agent.sessionId;
+          try {
+            ctx.sessions.save(id, ctx.agent.messages.slice(0, target.index), { cwd: ctx.config.cwd, model: ctx.agent.model, todos: ctx.agent.todos });
+          } catch (err: any) {
+            return text([...out, `Could not rewind the conversation: ${err?.message ?? err}`].join('\n'));
+          }
+          cps?.dropFrom(target.index);
+          ctx.resumeSession(id);
+          out.push(`Conversation rewound to before prompt ${n}. That prompt was:`, '', target.text);
+        }
+        return text(out.join('\n'));
       },
     },
     {

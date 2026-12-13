@@ -40,6 +40,7 @@ export function helpText(): string {
     opt('--output-format <text|json|stream-json>', 'print-mode output (default text)'),
     opt('-c, --continue', 'continue the latest conversation in this directory'),
     opt('-r, --resume [id]', 'resume a conversation (no id: choose from a list)'),
+    opt('--fork-session', 'with -c or -r: continue in a new session copied from the resumed one'),
     opt('-m, --model <alias|id>', 'model: v1, large, v2 (default), flash, or a full id'),
     opt('--effort <level>', 'reasoning effort: low, medium, high, xhigh, max'),
     opt('--permission-mode <mode>', 'default, acceptEdits, plan or bypassPermissions'),

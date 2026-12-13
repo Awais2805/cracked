@@ -422,6 +422,12 @@ export interface SessionMeta {
   messageCount: number;
   model: string;
   path: string;
+  /** (optional) the todo list when the session was last saved */
+  todos?: TodoItem[];
+  /** (optional) the session this one was forked from */
+  forkedFrom?: string;
+  /** (optional) true once the user named the session; automatic titles never replace it */
+  customTitle?: boolean;
 }
 
 export interface SessionStore {

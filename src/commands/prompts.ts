@@ -22,8 +22,9 @@ function capped(diff: string): string {
   return `${diff.slice(0, MAX_DIFF_CHARS)}\n\n[diff truncated at ${MAX_DIFF_CHARS} characters; use git to read the rest]`;
 }
 
-export function initPrompt(existing: boolean): string {
-  return `Study this repository and ${existing ? 'improve the existing' : 'write a'} CRACKED.md file at its root. CRACKED.md is loaded into the system prompt of every future cracked session started in this project, so it should hold what a capable engineer new to the codebase would need to be productive straight away.
+export function initPrompt(existing: boolean, root?: string): string {
+  const where = root ? ` (${root.replace(/\/+$/, '')}/CRACKED.md)` : '';
+  return `Study this repository and ${existing ? 'improve the existing' : 'write a'} CRACKED.md file at its root${where}. CRACKED.md is loaded into the system prompt of every future cracked session started in this project, so it should hold what a capable engineer new to the codebase would need to be productive straight away.
 
 Investigate first:
 - the build, lint, format and test commands (package manifests, Makefiles, CI configuration, scripts), including how to run a single test;

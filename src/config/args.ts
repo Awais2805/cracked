@@ -73,11 +73,12 @@ const VALUE_FLAGS: Record<string, ValueFlag> = {
   '--cwd': 'cwd',
 };
 
-const BOOL_FLAGS: Record<string, 'print' | 'continue' | 'help' | 'version' | 'verbose' | 'debug' | 'skip'> = {
+const BOOL_FLAGS: Record<string, 'print' | 'continue' | 'fork' | 'help' | 'version' | 'verbose' | 'debug' | 'skip'> = {
   '-p': 'print',
   '--print': 'print',
   '-c': 'continue',
   '--continue': 'continue',
+  '--fork-session': 'fork',
   '-h': 'help',
   '--help': 'help',
   '-v': 'version',
@@ -119,6 +120,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
         break;
       case 'continue':
         options.continue = true;
+        break;
+      case 'fork':
+        options.forkSession = true;
         break;
       case 'help':
         result.help = true;
@@ -256,5 +260,6 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
 
   if (positionals.length) options.prompt = positionals.join(' ');
+  if (options.forkSession && !options.continue && options.resume === undefined) result.errors.push('--fork-session needs -c/--continue or -r/--resume');
   return result;
 }

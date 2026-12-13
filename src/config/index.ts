@@ -15,6 +15,8 @@ export interface CliOptions {
   continue?: boolean;
   /** true = "pick one" (or the latest in print mode); a string = that session id (or unique prefix) */
   resume?: string | true;
+  /** with -c / -r: continue in a new session that starts as a copy of the resumed one */
+  forkSession?: boolean;
   model?: string;
   effort?: Effort;
   permissionMode?: PermissionMode;

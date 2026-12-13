@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Config, ExtensionRegistry, Tool } from '../types.js';
+import { startupMemoryFiles } from './memory.js';
 
 const GIT_STATUS_MAX_LINES = 40;
 
@@ -189,14 +190,23 @@ export async function buildSystemPrompt(config: Config, ext: ExtensionRegistry, 
     if (style?.prompt.trim()) parts.push(`# Output style: ${style.name}\n${style.prompt.trim()}`);
   }
 
-  // (e) project instructions
-  const instr = projectInstructionFiles(config);
-  if (instr.length) {
+  // (e) user memory and project instructions (with their @imports)
+  const instr = startupMemoryFiles(config);
+  // user memory and its imports come first (see startupMemoryFiles)
+  const firstProject = instr.findIndex((f) => f.kind === 'project' || f.kind === 'local');
+  const split = firstProject < 0 ? instr.length : firstProject;
+  const user = instr[0]?.kind === 'user' ? instr.slice(0, split) : [];
+  const project = instr.slice(user.length);
+  const label = (f: (typeof instr)[number]) => `## ${f.path}${f.importedFrom ? ` (imported by ${f.importedFrom})` : ''}\n${f.content.trimEnd()}`;
+  if (user.length) {
+    parts.push(['# User instructions', 'The user\'s own instructions for every project. Follow them.', ...user.map(label)].join('\n\n'));
+  }
+  if (project.length) {
     parts.push(
       [
         '# Project instructions',
         'The files below were written by the user for this project. Follow them; where they conflict with the general guidance above, these take priority.',
-        ...instr.map((f) => `## ${f.path}\n${f.content.trimEnd()}`),
+        ...project.map(label),
       ].join('\n\n'),
     );
   }

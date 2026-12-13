@@ -85,3 +85,64 @@ export function writeFileAtomic(target: string, data: string, mode?: number): vo
     throw err;
   }
 }
+
+const LOCK_WAIT_MS = 5_000;
+const LOCK_STALE_MS = 10_000;
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Run `fn` while holding `<target>.lock`, so read-modify-write cycles on a file shared by several
+ * cracked processes (settings) do not lose each other's changes. A lock older than 10 seconds or held
+ * by a dead process is broken; after 5 seconds of waiting `fn` runs anyway (locking is best effort).
+ */
+export function withFileLock<T>(target: string, fn: () => T): T {
+  const lock = `${target}.lock`;
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  let held = false;
+  try {
+    fs.mkdirSync(path.dirname(lock), { recursive: true });
+  } catch {
+    /* fn will report the real problem */
+  }
+  while (!held) {
+    try {
+      fs.writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
+      held = true;
+      break;
+    } catch (err: any) {
+      if (err?.code !== 'EEXIST') break; // unwritable directory: run without the lock
+    }
+    try {
+      const owner = Number(fs.readFileSync(lock, 'utf8').trim());
+      const age = Date.now() - fs.statSync(lock).mtimeMs;
+      let alive = true;
+      try {
+        if (owner > 0) process.kill(owner, 0);
+      } catch (e: any) {
+        alive = e?.code === 'EPERM';
+      }
+      if (age > LOCK_STALE_MS || !alive) {
+        fs.unlinkSync(lock);
+        continue;
+      }
+    } catch {
+      continue; // released between our checks
+    }
+    if (Date.now() > deadline) break;
+    sleepSync(15);
+  }
+  try {
+    return fn();
+  } finally {
+    if (held) {
+      try {
+        fs.unlinkSync(lock);
+      } catch {
+        /* already gone */
+      }
+    }
+  }
+}

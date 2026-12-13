@@ -9,6 +9,8 @@ import { loadExtensions, pluginHooks } from './extensions/index.js';
 import { createMcpManager } from './mcp/index.js';
 import { createPermissionManager } from './permissions/index.js';
 import { buildSystemPrompt } from './prompt/system.js';
+import { startupMemoryFiles, withNestedMemory } from './prompt/memory.js';
+import { cleanupCheckpoints, createCheckpointStore, currentPrompt, withCheckpoints, type CheckpointStore } from './session/checkpoints.js';
 import { createPromptHistory } from './session/history.js';
 import { createSessionStore } from './session/store.js';
 import * as toolsMod from './tools/index.js';
@@ -106,6 +108,7 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
   const sessions = createSessionStore(config.stateDir);
   const removed = sessions.cleanup(typeof config.settings.cleanupPeriodDays === 'number' ? config.settings.cleanupPeriodDays : 30);
   if (removed) debug(`removed ${removed} old session file(s)`);
+  cleanupCheckpoints(config.stateDir, typeof config.settings.cleanupPeriodDays === 'number' ? config.settings.cleanupPeriodDays : 30);
 
   // extensions
   const ext = await loadExtensions(config);
@@ -128,12 +131,32 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
     !removedTools.some((r) => t.name === r || (r.startsWith('mcp__') && t.name.startsWith(`${r}__`))) &&
     (typeof t.isEnabled === 'function' ? t.isEnabled(config) : true);
 
-  const builtin = toolsMod.builtinTools();
+  // per-session state that wraps the builtin tools: edit checkpoints and on-demand nested memory
+  let checkpoints: CheckpointStore | undefined;
+  let memorySeen = new Set<string>();
+  const wrapTool = (t: Tool): Tool =>
+    t.name === 'Read'
+      ? withNestedMemory(t, () => memorySeen, () => config.cwd)
+      : withCheckpoints(t, () => checkpoints, () => (agent ? currentPrompt(agent.messages) : undefined));
+  const builtin = toolsMod.builtinTools().map(wrapTool);
   const mcp = createMcpManager(config, ext.plugins.filter((p) => p.enabled));
   let mcpUp = false;
   const currentTools = (): Tool[] => [...builtin, ...(mcpUp ? mcp.tools() : [])].filter(toolAllowed);
 
-  // which session
+  // which session; one held open by another live cracked process is continued in a copy, so the two
+  // processes never overwrite each other's transcript
+  const notices: string[] = [];
+  const takeSession = (id: string, fork = false): string => {
+    const holder = sessions.heldBy(id);
+    if (fork || holder !== undefined) {
+      const copy = sessions.fork(id, config.cwd);
+      createCheckpointStore(config.stateDir, id).copyTo(copy);
+      if (holder !== undefined) notices.push(`Session ${id.slice(0, 8)} is open in another cracked process (pid ${holder}); continuing in a copy, ${copy.slice(0, 8)}.`);
+      id = copy;
+    }
+    sessions.claim(id);
+    return id;
+  };
   let sessionId: string;
   let initialMessages: Message[] | undefined;
   let startSource: 'startup' | 'resume' = 'startup';
@@ -144,23 +167,36 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
       process.stderr.write(`No session matches "${opts.resume}" (it may be ambiguous). Run cracked -r to pick one.\n`);
       return 1;
     }
-    sessionId = id;
-    initialMessages = sessions.load(id);
+    sessionId = takeSession(id, opts.forkSession);
+    initialMessages = sessions.load(sessionId);
     startSource = 'resume';
   } else if (opts.continue || (opts.resume === true && printMode)) {
     const latest = sessions.latest(config.cwd);
     if (latest) {
-      sessionId = latest.id;
-      initialMessages = sessions.load(latest.id);
+      sessionId = takeSession(latest.id, opts.forkSession);
+      initialMessages = sessions.load(sessionId);
       startSource = 'resume';
     } else {
       if (!printMode) debug('no earlier session in this directory; starting a new one');
       sessionId = sessions.create(config.cwd);
+      sessions.claim(sessionId);
     }
   } else {
     sessionId = sessions.create(config.cwd);
+    sessions.claim(sessionId);
     openResumePicker = opts.resume === true;
   }
+  for (const n of notices) process.stderr.write(`${n}\n`);
+  notices.length = 0;
+  const enterSession = (id: string) => {
+    checkpoints = createCheckpointStore(config.stateDir, id);
+    memorySeen = new Set();
+    startupMemoryFiles(config, memorySeen);
+    (toolsMod as any).setShellOwner?.(id);
+  };
+  enterSession(sessionId);
+  // `-r --fork-session` without an id: the session picked in the UI is forked
+  let forkNextResume = Boolean(opts.forkSession && openResumePicker);
 
   // hooks: a stable proxy whose target follows the live session
   const getHooks = () => mergeHooks(config.settings.hooks, pluginHooks(ext));
@@ -214,7 +250,8 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
       sessionId: id,
       onPersist: (msgs) => {
         try {
-          sessions.save(id, msgs, { cwd: config.cwd, model: agent && agent.sessionId === id ? agent.model : config.model });
+          const live = agent && agent.sessionId === id ? agent : undefined;
+          sessions.save(id, msgs, { cwd: config.cwd, model: live ? live.model : config.model, todos: live ? live.todos : [] });
         } catch (err: any) {
           if (!persistWarned) {
             persistWarned = true;
@@ -225,7 +262,12 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
       setPermissionMode,
       ...(opts.maxTurns ? { maxTurns: opts.maxTurns } : {}),
     });
-  agent = makeAgent(sessionId, initialMessages);
+  const restoreTodos = (a: AgentApi) => {
+    const saved = sessions.meta(a.sessionId)?.todos;
+    if (saved?.length) a.todos = saved;
+    return a;
+  };
+  agent = restoreTodos(makeAgent(sessionId, initialMessages));
 
   const reloadSystemPrompt = async () => {
     systemPrompt = await composeSystemPrompt();
@@ -267,6 +309,7 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
     getSystemPrompt: () => systemPrompt,
     getTools: currentTools,
     getTranscriptPath: () => sessions.pathFor(agent.sessionId),
+    getCheckpoints: () => checkpoints,
     ...(typeof listShellsFn === 'function'
       ? {
           listBackgroundShells: (): BackgroundShellInfo[] =>
@@ -325,15 +368,25 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
 
   // ───────────── interactive ─────────────
   const switchSession = (id: string | null): AgentApi => {
+    notices.length = 0;
     const old = agent;
     config.model = old.model;
     config.effort = old.effort;
     const oldRunner = hookRunner;
     void safeHook('SessionEnd', { reason: id ? 'resume' : 'clear' }, oldRunner);
-    const newId = id ?? sessions.create(config.cwd);
-    const messages = id ? sessions.load(id) : undefined;
+    let newId: string;
+    if (id) {
+      newId = id === old.sessionId ? id : takeSession(id, forkNextResume);
+      forkNextResume = false;
+    } else {
+      newId = sessions.create(config.cwd);
+      sessions.claim(newId);
+    }
+    if (newId !== old.sessionId) sessions.release(old.sessionId);
+    const messages = id ? sessions.load(newId) : undefined;
     hookRunner = makeRunner(newId);
-    agent = makeAgent(newId, messages);
+    enterSession(newId);
+    agent = restoreTodos(makeAgent(newId, messages));
     void safeHook('SessionStart', { source: id ? 'resume' : 'clear' }).then(async (r) => {
       sessionContext = r.additionalContext ?? '';
       try {
@@ -486,7 +539,10 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
         commands,
         setPermissionMode,
         resumeSession: (id: string) => {
-          agent = makeAgent(id, sessions.load(id));
+          const newId = id === agent.sessionId ? id : takeSession(id);
+          if (newId !== agent.sessionId) sessions.release(agent.sessionId);
+          enterSession(newId);
+          agent = restoreTodos(makeAgent(newId, sessions.load(newId)));
         },
         reloadSystemPrompt,
         signal: controller.signal,

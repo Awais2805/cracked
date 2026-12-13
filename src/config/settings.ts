@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { HookEvent, HookMatcher, Settings } from '../types.js';
-import { findProjectRoot, writeFileAtomic } from './paths.js';
+import { findProjectRoot, withFileLock, writeFileAtomic } from './paths.js';
 
 export type SettingsScope = 'user' | 'project' | 'local';
 export type SettingsSourceScope = 'legacy' | SettingsScope;
@@ -342,12 +342,15 @@ export function updateSettingsFile(
     // e.g. project scope while the cwd is the home directory: never write the shared legacy file
     throw new Error(`refusing to write ${file}: it is the shared legacy settings file (use the user scope instead)`);
   }
-  const r = readSettingsFile(file);
-  if (r.error) throw new Error(`cannot update ${file}: ${r.error}`);
-  const current: Settings = r.settings ? structuredClone(r.settings) : {};
-  mutate(current);
-  // writeFileAtomic writes through a symlink (e.g. a dotfiles repo) and keeps the file's mode.
-  writeFileAtomic(file, JSON.stringify(current, null, 2) + '\n');
+  // another cracked process may be updating the same file: hold its lock across read and write
+  withFileLock(file, () => {
+    const r = readSettingsFile(file);
+    if (r.error) throw new Error(`cannot update ${file}: ${r.error}`);
+    const current: Settings = r.settings ? structuredClone(r.settings) : {};
+    mutate(current);
+    // writeFileAtomic writes through a symlink (e.g. a dotfiles repo) and keeps the file's mode.
+    writeFileAtomic(file, JSON.stringify(current, null, 2) + '\n');
+  });
 }
 
 /** Get a dotted key ("permissions.defaultMode") from an object. */
