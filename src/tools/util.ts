@@ -250,7 +250,8 @@ export function checkReadState(abs: string, ctx: ToolContext, verb: string): str
     return `Read the file first: ${abs} has not been read in this session. Use the Read tool on it before you ${verb} it.`;
   }
   const st = statOrNull(abs);
-  if (st && Math.floor(st.mtimeMs) > Math.floor(recorded)) {
+  // Any change of mtime counts: a restored backup or `cp -p` can move it backwards.
+  if (st && st.mtimeMs !== recorded) {
     return `${abs} was modified after you last read it (by the user, a formatter or another process). Read it again before you ${verb} it.`;
   }
   return undefined;

@@ -26,36 +26,35 @@ function normalizeQuotes(s: string): string {
   return s.replace(/[‘’“”]/g, (c) => QUOTE_MAP[c] ?? c);
 }
 
-function countOccurrences(haystack: string, needle: string): number {
-  if (!needle) return 0;
-  let n = 0;
-  let i = haystack.indexOf(needle);
-  while (i !== -1) {
-    n++;
-    i = haystack.indexOf(needle, i + needle.length);
-  }
-  return n;
-}
-
 function looksLikeReadPrefix(s: string): boolean {
   const lines = s.split('\n').filter((l) => l.length > 0);
   return lines.length > 0 && lines.every((l) => /^\s*\d+\t/.test(l));
 }
 
+/** Start offsets of the non-overlapping occurrences of needle in haystack. */
+function findAll(haystack: string, needle: string): number[] {
+  const out: number[] = [];
+  if (!needle) return out;
+  let i = haystack.indexOf(needle);
+  while (i !== -1) {
+    out.push(i);
+    i = haystack.indexOf(needle, i + needle.length);
+  }
+  return out;
+}
+
 /**
  * Locate old_string in content. Falls back to matching with typographic quotes normalised
- * (the indexes line up because the mapping is one character to one character).
+ * (the indexes line up because the mapping is one character to one character). Every
+ * quote-variant of the text counts towards uniqueness, not only the first one found.
  */
-function locate(content: string, oldStr: string): { needle: string; count: number } {
-  const direct = countOccurrences(content, oldStr);
-  if (direct > 0) return { needle: oldStr, count: direct };
+function locate(content: string, oldStr: string): number[] {
+  const direct = findAll(content, oldStr);
+  if (direct.length > 0) return direct;
   const nc = normalizeQuotes(content);
   const no = normalizeQuotes(oldStr);
-  if (nc === content && no === oldStr) return { needle: oldStr, count: 0 };
-  const idx = nc.indexOf(no);
-  if (idx === -1) return { needle: oldStr, count: 0 };
-  const actual = content.slice(idx, idx + oldStr.length);
-  return { needle: actual, count: countOccurrences(content, actual) };
+  if (nc === content && no === oldStr) return [];
+  return findAll(nc, no);
 }
 
 /**
@@ -99,7 +98,8 @@ export function applyEditOps(original: string | null, ops: EditOp[], label = 'th
       }
       return { ok: false, error: `${which}old_string is empty but ${label} already has content. Give the exact text to replace, or use Write to replace the whole file.` };
     }
-    const { needle, count } = locate(content, oldStr);
+    const positions = locate(content, oldStr);
+    const count = positions.length;
     if (count === 0) {
       let hint = ' Check whitespace, indentation and line breaks, and copy the text exactly as it appears in the file (Read it again if it may have changed).';
       if (looksLikeReadPrefix(oldStr)) hint = ' It looks like old_string includes the line-number prefixes from Read output; remove them and use only the file text.';
@@ -111,17 +111,20 @@ export function applyEditOps(original: string | null, ops: EditOp[], label = 'th
         error: `${which}old_string occurs ${count} times in ${label}. Include more surrounding lines to make it unique, or set replace_all to true to change every occurrence.`,
       };
     }
-    if (op.replace_all) {
-      content = content.split(needle).join(newStr);
-      total += count;
-      const first = content.indexOf(newStr);
-      lastSpan = first >= 0 ? [first, first + newStr.length] : undefined;
-    } else {
-      const at = content.indexOf(needle);
-      content = content.slice(0, at) + newStr + content.slice(at + needle.length);
-      lastSpan = [at, at + newStr.length];
-      total += 1;
+    // Splice by offset (never String.replace, whose `$` patterns would mangle new_string).
+    const targets = op.replace_all ? positions : [positions[0]!];
+    let out = '';
+    let prev = 0;
+    let firstAt = -1;
+    for (const at of targets) {
+      out += content.slice(prev, at);
+      if (firstAt < 0) firstAt = out.length;
+      out += newStr;
+      prev = at + oldStr.length;
     }
+    content = out + content.slice(prev);
+    lastSpan = [firstAt, firstAt + newStr.length];
+    total += targets.length;
   }
   const finalContent = crlf ? content!.replace(/\n/g, '\r\n') : content!;
   return { ok: true, content: finalContent, replacements: total, lastSpan };
