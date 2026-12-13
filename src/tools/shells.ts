@@ -58,11 +58,20 @@ export function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals = '
   }
 }
 
-/** SIGTERM the group, then SIGKILL it if it is still alive after `graceMs`. */
+/**
+ * SIGTERM the group, then SIGKILL the group after `graceMs`. The SIGKILL goes to the group even when
+ * bash itself already exited: a member that ignores SIGTERM would otherwise survive (and keep the
+ * output pipes open).
+ */
 export function terminateGroup(child: ChildProcess, graceMs = 2000): void {
   killProcessGroup(child, 'SIGTERM');
   const t = setTimeout(() => {
-    if (child.exitCode === null && child.signalCode === null) killProcessGroup(child, 'SIGKILL');
+    if (child.pid === undefined) return;
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      if (child.exitCode === null && child.signalCode === null) killProcessGroup(child, 'SIGKILL');
+    }
   }, graceMs);
   t.unref?.();
 }
@@ -97,8 +106,10 @@ export function makeCwdFile(): string {
 /** Wrap a user command so the shell records its final working directory on exit. */
 export function wrapWithCwdCapture(command: string, cwdFile: string): string {
   const q = `'${cwdFile.replace(/'/g, `'\\''`)}'`;
-  // The trap fires on normal completion and on `exit`; the user command runs unchanged.
-  return `trap 'printf "%s" "$PWD" > ${q} 2>/dev/null' EXIT\n${command}`;
+  const save = `printf "%s" "$PWD" > ${q} 2>/dev/null`;
+  // The trap fires on `exit`; the trailing save covers normal completion even when the user command
+  // replaced the EXIT trap with its own. The user command runs unchanged and its exit status is kept.
+  return `trap '${save}' EXIT\n${command}\n__cracked_status=$?; ${save}; exit $__cracked_status`;
 }
 
 export function readAndRemove(file: string): string | undefined {
