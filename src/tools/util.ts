@@ -118,7 +118,11 @@ export function numberLines(lines: string[], startLine: number, maxLineLength = 
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i]!;
     if (line.endsWith('\r')) line = line.slice(0, -1);
-    if (line.length > maxLineLength) line = line.slice(0, maxLineLength) + '… [line truncated]';
+    if (line.length > maxLineLength) {
+      // Do not split a surrogate pair (a lone surrogate is invalid UTF-16 / JSON for the API).
+      const cut = /[\ud800-\udbff]/.test(line[maxLineLength - 1]!) ? maxLineLength - 1 : maxLineLength;
+      line = line.slice(0, cut) + '… [line truncated]';
+    }
     out.push(`${String(startLine + i).padStart(6)}\t${line}`);
   }
   return out.join('\n');

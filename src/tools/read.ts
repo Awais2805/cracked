@@ -88,27 +88,110 @@ function runPdftotext(abs: string, signal?: AbortSignal): Promise<string> {
   });
 }
 
-function windowLines(text: string, offset: number | undefined, limit: number | undefined, abs: string): { body: string; shown: number; total: number } {
-  const lines = text.split('\n');
-  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
-  const total = lines.length;
-  const start = Math.max(1, Math.floor(offset ?? 1));
-  const count = Math.max(1, Math.floor(limit ?? READ_DEFAULT_LIMIT));
+function windowBounds(offset: number | undefined, limit: number | undefined): { start: number; count: number } {
+  return {
+    start: Math.max(1, Math.floor(offset ?? 1)),
+    count: Math.max(1, Math.floor(limit ?? READ_DEFAULT_LIMIT)),
+  };
+}
+
+/**
+ * Number the lines of a window, stopping before the output would exceed MAX_OUTPUT_CHARS (at least
+ * one line is always shown), so the "continue at" offset never skips lines that were cut off.
+ */
+function formatWindow(slice: string[], start: number, total: number, abs: string): { body: string; shown: number } {
   if (start > total) {
     return {
       body: `<notice>The file ${abs} has ${plural(total, 'line')}; offset ${start} is past the end. Use a smaller offset.</notice>`,
       shown: 0,
-      total,
     };
   }
-  const slice = lines.slice(start - 1, start - 1 + count);
-  let body = numberLines(slice, start, READ_MAX_LINE);
-  if (body.length > MAX_OUTPUT_CHARS) body = truncateEnd(body, MAX_OUTPUT_CHARS, 'output truncated; use offset/limit to read a smaller range');
-  const end = start + slice.length - 1;
-  if (end < total || start > 1) {
-    body += `\n\n<notice>Showing lines ${start}-${end} of ${total}.${end < total ? ` Use offset=${end + 1} to continue reading.` : ''}</notice>`;
+  const out: string[] = [];
+  let size = 0;
+  for (let i = 0; i < slice.length; i++) {
+    const numbered = numberLines([slice[i]!], start + i, READ_MAX_LINE);
+    if (out.length > 0 && size + 1 + numbered.length > MAX_OUTPUT_CHARS) break;
+    out.push(numbered);
+    size += numbered.length + 1;
   }
-  return { body, shown: slice.length, total };
+  let body = out.join('\n');
+  const end = start + out.length - 1;
+  if (end < total || start > 1) {
+    const cut = out.length < slice.length ? ' Output was limited by size.' : '';
+    body += `\n\n<notice>Showing lines ${start}-${end} of ${total}.${cut}${end < total ? ` Use offset=${end + 1} to continue reading.` : ''}</notice>`;
+  }
+  return { body, shown: out.length };
+}
+
+function windowLines(text: string, offset: number | undefined, limit: number | undefined, abs: string): { body: string; shown: number; total: number } {
+  const lines = text.split('\n');
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  const total = lines.length;
+  const { start, count } = windowBounds(offset, limit);
+  const w = formatWindow(lines.slice(start - 1, start - 1 + count), start, total, abs);
+  return { ...w, total };
+}
+
+/**
+ * Line window of a file too large to load whole: streams it, keeping only the requested lines
+ * (each capped in bytes) and counting the rest. Line semantics match windowLines.
+ */
+async function streamWindow(abs: string, offset: number | undefined, limit: number | undefined, signal?: AbortSignal): Promise<{ body: string; shown: number; total: number }> {
+  const { start, count } = windowBounds(offset, limit);
+  const last = start + count - 1;
+  const maxBytes = READ_MAX_LINE * 4 + 4;
+  const slice: string[] = [];
+  let lineNo = 1;
+  let parts: Buffer[] = [];
+  let partBytes = 0;
+  let pending = false; // bytes seen on the current (unterminated) line
+  const keep = (b: Buffer) => {
+    if (lineNo < start || lineNo > last || partBytes >= maxBytes) return;
+    const piece = b.subarray(0, maxBytes - partBytes);
+    parts.push(piece);
+    partBytes += piece.length;
+  };
+  const finish = () => {
+    if (lineNo >= start && lineNo <= last) {
+      let line = Buffer.concat(parts).toString('utf8');
+      if (lineNo === 1 && line.charCodeAt(0) === 0xfeff) line = line.slice(1);
+      slice.push(line);
+    }
+    parts = [];
+    partBytes = 0;
+    lineNo++;
+  };
+  const stream = fs.createReadStream(abs, { signal });
+  for await (const chunk of stream as AsyncIterable<Buffer>) {
+    let pos = 0;
+    while (pos < chunk.length) {
+      const nl = chunk.indexOf(0x0a, pos);
+      if (nl === -1) {
+        keep(chunk.subarray(pos));
+        pending = true;
+        break;
+      }
+      keep(chunk.subarray(pos, nl));
+      pending = false;
+      finish();
+      pos = nl + 1;
+    }
+  }
+  if (pending) finish();
+  const total = lineNo - 1;
+  const w = formatWindow(slice, start, total, abs);
+  return { ...w, total };
+}
+
+async function readHead(abs: string, bytes: number): Promise<Buffer> {
+  const fh = await fs.promises.open(abs, 'r');
+  try {
+    const buf = Buffer.alloc(bytes);
+    const { bytesRead } = await fh.read(buf, 0, bytes, 0);
+    return buf.subarray(0, bytesRead);
+  } finally {
+    await fh.close();
+  }
 }
 
 export const readTool: Tool<ReadInput> = {
@@ -203,7 +286,20 @@ export const readTool: Tool<ReadInput> = {
     }
 
     if (st.size > MAX_TEXT_BYTES) {
-      return errorResult(`${abs} is ${(st.size / 1024 / 1024).toFixed(0)} MB, too large to read. Use Grep to search it or Bash (head/tail/sed -n) to view parts of it.`);
+      if (ext === '.ipynb') {
+        return errorResult(`${abs} is ${(st.size / 1024 / 1024).toFixed(0)} MB, too large to read. Use Grep to search it or Bash (head/tail/sed -n) to view parts of it.`);
+      }
+      // Too large to load whole: stream it and keep only the requested lines.
+      if (looksBinary(await readHead(abs, 8000))) {
+        return errorResult(`${abs} appears to be a binary file and cannot be shown as text. Use Bash (e.g. \`file\`, \`xxd | head\`) to inspect it.`, 'Binary file');
+      }
+      try {
+        const w = await streamWindow(abs, input.offset, input.limit, ctx.signal);
+        ctx.readFileState.set(abs, st.mtimeMs);
+        return textResult(w.body, `Read ${plural(w.shown, 'line')}`);
+      } catch (e) {
+        return errorResult(`Cannot read ${abs}: ${(e as Error).message}`);
+      }
     }
     const buf = await fs.promises.readFile(abs);
 
