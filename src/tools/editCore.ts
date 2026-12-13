@@ -64,7 +64,7 @@ function locate(content: string, oldStr: string): { needle: string; count: numbe
  */
 export function applyEditOps(original: string | null, ops: EditOp[], label = 'the file'): ApplyResult {
   if (ops.length === 0) return { ok: false, error: 'No edits were given.' };
-  const crlf = original !== null && usesCRLF(original);
+  let crlf = original !== null && usesCRLF(original);
   const norm = (s: string) => (crlf ? s.replace(/\r\n/g, '\n') : s);
   let content = original === null ? null : norm(original);
   let total = 0;
@@ -85,15 +85,18 @@ export function applyEditOps(original: string | null, ops: EditOp[], label = 'th
       if (oldStr !== '') {
         return { ok: false, error: `${which}${label} does not exist. To create it, use an empty old_string (or the Write tool).` };
       }
-      content = newStr;
-      lastSpan = [0, newStr.length];
+      // A file created with CRLF text keeps CRLF, and later edits match it in LF form.
+      if (usesCRLF(newStr)) crlf = true;
+      content = norm(newStr);
+      lastSpan = [0, content.length];
       total++;
       continue;
     }
     if (oldStr === '') {
       if (content.length === 0) {
-        content = newStr;
-        lastSpan = [0, newStr.length];
+        if (usesCRLF(newStr)) crlf = true;
+        content = norm(newStr);
+        lastSpan = [0, content.length];
         total++;
         continue;
       }
