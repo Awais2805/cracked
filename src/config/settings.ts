@@ -42,6 +42,11 @@ function isPlainObject(v: unknown): v is Record<string, any> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+/** Keys that would reach an object's prototype instead of an own property. */
+function isUnsafeKey(k: string): boolean {
+  return k === '__proto__' || k === 'constructor' || k === 'prototype';
+}
+
 /** Path of the settings file for a scope. projectRoot = git root, else the cwd. */
 export function settingsFilePath(scope: SettingsScope, cwd: string, stateDir: string): string {
   if (scope === 'user') return path.join(stateDir, 'settings.json');
@@ -102,7 +107,7 @@ export function mergeHooks(
 function deepMerge(base: Record<string, any>, over: Record<string, any>): Record<string, any> {
   const out: Record<string, any> = { ...base };
   for (const [k, v] of Object.entries(over)) {
-    if (v === undefined) continue;
+    if (v === undefined || isUnsafeKey(k)) continue;
     if (isPlainObject(v) && isPlainObject(out[k])) out[k] = deepMerge(out[k], v);
     else out[k] = isPlainObject(v) ? deepMerge({}, v) : Array.isArray(v) ? [...v] : v;
   }
@@ -122,6 +127,7 @@ export function mergeSettings(base: Settings, over: Settings): Settings {
     const perms: Record<string, any> = { ...(isPlainObject(bp) ? bp : {}) };
     if (isPlainObject(op)) {
       for (const [k, v] of Object.entries(op)) {
+        if (isUnsafeKey(k)) continue;
         if ((PERMISSION_LIST_KEYS as readonly string[]).includes(k)) {
           const prev = Array.isArray(perms[k]) ? perms[k] : [];
           perms[k] = dedupe([...prev, ...(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [])]);
@@ -146,6 +152,7 @@ export function readSettingsFile(file: string): { settings?: Settings; error?: s
     if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return { exists: false };
     return { exists: true, error: String(err?.message ?? err) };
   }
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1); // editors on Windows like to add a BOM
   if (!text.trim()) return { exists: true, settings: {} };
   try {
     const parsed = JSON.parse(text);
@@ -221,7 +228,7 @@ export function updateSettingsFile(
   stateDir: string,
   mutate: (s: Settings) => void,
 ): void {
-  const file = settingsFilePath(scope, cwd, stateDir);
+  let file = settingsFilePath(scope, cwd, stateDir);
   if (path.resolve(file) === path.resolve(legacySettingsPath(stateDir))) {
     // e.g. project scope while the cwd is the home directory: never write the shared legacy file
     throw new Error(`refusing to write ${file}: it is the shared legacy settings file (use the user scope instead)`);
@@ -230,14 +237,23 @@ export function updateSettingsFile(
   if (r.error) throw new Error(`cannot update ${file}: ${r.error}`);
   const current: Settings = r.settings ? structuredClone(r.settings) : {};
   mutate(current);
-  writeFileAtomic(file, JSON.stringify(current, null, 2) + '\n');
+  // Write through a symlink (e.g. a dotfiles repo) rather than replacing it, and keep the file's
+  // permission bits (a local settings file holding tokens may be 0600).
+  let mode: number | undefined;
+  try {
+    file = fs.realpathSync(file);
+    mode = fs.statSync(file).mode & 0o777;
+  } catch {
+    /* new file, or a dangling link: write the path as given */
+  }
+  writeFileAtomic(file, JSON.stringify(current, null, 2) + '\n', mode);
 }
 
 /** Get a dotted key ("permissions.defaultMode") from an object. */
 export function getPath(obj: Record<string, any>, dotted: string): unknown {
   let cur: any = obj;
   for (const part of dotted.split('.')) {
-    if (!isPlainObject(cur)) return undefined;
+    if (!isPlainObject(cur) || isUnsafeKey(part) || !Object.hasOwn(cur, part)) return undefined;
     cur = cur[part];
   }
   return cur;
@@ -247,6 +263,7 @@ export function getPath(obj: Record<string, any>, dotted: string): unknown {
 export function setPath(obj: Record<string, any>, dotted: string, value: unknown): void {
   const parts = dotted.split('.').filter(Boolean);
   if (!parts.length) throw new Error('empty settings key');
+  if (parts.some(isUnsafeKey)) throw new Error(`invalid settings key "${dotted}"`);
   let cur: Record<string, any> = obj;
   for (const part of parts.slice(0, -1)) {
     if (!isPlainObject(cur[part])) cur[part] = {};
