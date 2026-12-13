@@ -286,7 +286,7 @@ interface SubagentRecord {
   /** settles when the current run ends */
   done?: Promise<string>;
   /** spend already added to the parent */
-  rolled: { usage: Usage; cost: number };
+  rolled: { usage: Usage; cost: number; byModel?: Record<string, Usage> };
   /** a finished background run whose completion the parent model has not been told about */
   unannounced: boolean;
 }
@@ -325,6 +325,8 @@ export class Agent implements AgentApi {
   todos: TodoItem[] = [];
   totalCostUsd = 0;
   totalUsage: Usage = emptyUsage();
+  /** usage per model id (subagents and compaction can use other models than this.model) */
+  usageByModel: Record<string, Usage> = {};
   contextTokens = 0;
   contextWindow: number;
 
@@ -407,7 +409,7 @@ export class Agent implements AgentApi {
   setTools(tools: Tool[]): void { this.tools = [...tools]; }
 
   listSubagents(): SubagentInfo[] {
-    return [...this.subagents.values()].map((r) => ({ ...r.info }));
+    return [...this.subagents.values()].map((r) => ({ ...r.info, unannounced: r.unannounced && r.info.status !== 'running' }));
   }
 
   async compact(onEvent: (e: AgentEvent) => void, instructions?: string, signal?: AbortSignal): Promise<void> {
@@ -738,6 +740,7 @@ export class Agent implements AgentApi {
       cache_creation_input_tokens: usage.cache_creation_input_tokens || 0,
     };
     addUsage(this.totalUsage, u);
+    addUsage((this.usageByModel[model] ??= emptyUsage()), u);
     this.totalCostUsd += costUsd(model, u);
     if (countsAsContext) {
       this.contextTokens = u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + u.output_tokens;
@@ -1180,8 +1183,21 @@ export class Agent implements AgentApi {
         cache_creation_input_tokens: (child.totalUsage.cache_creation_input_tokens ?? 0) - (rec.rolled.usage.cache_creation_input_tokens ?? 0),
       };
       addUsage(this.totalUsage, delta);
+      for (const [m, u] of Object.entries(child.usageByModel)) {
+        const before = rec.rolled.byModel?.[m] ?? emptyUsage();
+        addUsage((this.usageByModel[m] ??= emptyUsage()), {
+          input_tokens: u.input_tokens - before.input_tokens,
+          output_tokens: u.output_tokens - before.output_tokens,
+          cache_read_input_tokens: (u.cache_read_input_tokens ?? 0) - (before.cache_read_input_tokens ?? 0),
+          cache_creation_input_tokens: (u.cache_creation_input_tokens ?? 0) - (before.cache_creation_input_tokens ?? 0),
+        });
+      }
       this.totalCostUsd += child.totalCostUsd - rec.rolled.cost;
-      rec.rolled = { usage: { ...child.totalUsage }, cost: child.totalCostUsd };
+      rec.rolled = {
+        usage: { ...child.totalUsage },
+        cost: child.totalCostUsd,
+        byModel: Object.fromEntries(Object.entries(child.usageByModel).map(([m, u]) => [m, { ...u }])),
+      };
     }
 
     const last = [...child.messages].reverse().find((m) => m.role === 'assistant');

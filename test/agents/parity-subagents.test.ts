@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Agent } from '../../src/core/agent.js';
+import { costUsd } from '../../src/api/models.js';
 import { builtinAgents } from '../../src/extensions/builtins.js';
 import { createPermissionManager } from '../../src/permissions/index.js';
 import { builtinTools } from '../../src/tools/index.js';
@@ -245,6 +246,12 @@ describe('background, TaskOutput, resume and model override', () => {
     expect(rs.text).toMatch(/^resumed with 3 messages/);
     expect(rs.text).toContain('agent_id: agent-1');
     expect(parent.listSubagents()).toHaveLength(1);
+    // spend is kept per model, so /cost can price each at its own rates and still add up
+    const byModel = parent.usageByModel;
+    expect(Object.keys(byModel).sort()).toEqual(['abliterated-model', parent.model].sort());
+    const priced = Object.entries(byModel).reduce((sum, [m, u]) => sum + costUsd(m, u), 0);
+    expect(priced).toBeCloseTo(parent.totalCostUsd, 10);
+    expect(Object.values(byModel).reduce((n, u) => n + u.output_tokens, 0)).toBe(parent.totalUsage.output_tokens);
   });
 
   it('tells the parent model when a background subagent finishes', async () => {
@@ -267,7 +274,10 @@ describe('background, TaskOutput, resume and model override', () => {
     await run(parent, 'start');
     releaseChild();
     await childFinished;
+    // the UI polls this to start a turn on its own when the session is idle
+    expect(parent.listSubagents().map((s) => [s.id, s.status, s.unannounced])).toEqual([['agent-1', 'completed', true]]);
     await run(parent, 'next');
+    expect(parent.listSubagents()[0]!.unannounced).toBe(false);
     const last = server.requests.filter((r) => !isChild(r)).pop()!;
     const lastUser = last.messages[last.messages.length - 1];
     const textBlocks = lastUser.content.filter((x: any) => x.type === 'text').map((x: any) => x.text).join('\n');

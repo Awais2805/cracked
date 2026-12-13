@@ -7,6 +7,9 @@
 // - the prompt contains "run <command>": call the Bash tool
 // - the prompt contains "slow": stream a long answer slowly (for interrupt tests)
 // - the prompt contains "markdown": answer with headings, a list and a code block
+// - the prompt contains "background": start an Explore subagent in the background (Task tool); the
+//   subagent answers "BG-REPORT" after `bgDelayMs`, and the parent's follow-up turn about it calls
+//   TaskOutput, so the report reaches the final answer
 // - anything else: echo the prompt back
 import http from 'node:http';
 
@@ -45,8 +48,10 @@ function textOf(content) {
 }
 
 /** Decide what to answer for a request body. */
-export function plan(body) {
+export function plan(body, opts = {}) {
   const messages = Array.isArray(body?.messages) ? body.messages : [];
+  const system = typeof body?.system === 'string' ? body.system : JSON.stringify(body?.system ?? '');
+  if (system.includes('You are running as a subagent')) return { text: 'BG-REPORT from the subagent', waitMs: opts.bgDelayMs ?? 1500 };
   const last = messages[messages.length - 1];
   const content = Array.isArray(last?.content) ? last.content : [];
   const result = content.find((b) => b?.type === 'tool_result');
@@ -56,6 +61,11 @@ export function plan(body) {
   }
   const prompt = textOf(last?.content);
   const hasTools = Array.isArray(body?.tools) && body.tools.length > 0;
+  const finished = /Background subagents? (agent-\d+)/.exec(prompt);
+  if (hasTools && finished) return { tool: { name: 'TaskOutput', input: { agent_id: finished[1] } } };
+  if (hasTools && /\bbackground\b/i.test(prompt)) {
+    return { tool: { name: 'Task', input: { subagent_type: 'Explore', description: 'look around', prompt: 'look around', run_in_background: true } } };
+  }
   const read = /\bread (\S+)/i.exec(prompt);
   if (hasTools && read) return { tool: { name: 'Read', input: { file_path: read[1] } } };
   const run = /\brun `([^`]+)`/i.exec(prompt) ?? /\brun (.+)$/im.exec(prompt);
@@ -111,7 +121,7 @@ function writeStream(res, p, state) {
  * Start the mock on 127.0.0.1 (a free port unless one is given).
  * Resolves to { url, port, requests, close }; `requests` collects every parsed request body.
  */
-export function startMockApi({ port = 0, key = 'test-key' } = {}) {
+export function startMockApi({ port = 0, key = 'test-key', bgDelayMs = 1500 } = {}) {
   const requests = [];
   const state = { count: 0 };
   const server = http.createServer((req, res) => {
@@ -140,7 +150,9 @@ export function startMockApi({ port = 0, key = 'test-key' } = {}) {
           return;
         }
         requests.push(body);
-        writeStream(res, plan(body), state);
+        const p = plan(body, { bgDelayMs });
+        if (p.waitMs) setTimeout(() => writeStream(res, p, state), p.waitMs);
+        else writeStream(res, p, state);
       });
       return;
     }

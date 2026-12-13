@@ -1,7 +1,6 @@
 /** Side-effecting helpers used by the UI: bash mode, memory mode, the status-line command. */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import path from 'node:path';
 
 const MAX_OUT = 30_000;
 
@@ -58,21 +57,6 @@ export function bashContextMessage(command: string, r: BashResult): string {
   if (r.stderr.trim()) s += `\n<bash-stderr>${r.stderr.replace(/\n+$/, '')}</bash-stderr>`;
   if (r.code !== 0 && r.code !== null) s += `\n<bash-exit-code>${r.code}</bash-exit-code>`;
   return s;
-}
-
-/** Append a bullet to <cwd>/CRACKED.md, creating it if needed. Returns the file path. */
-export function appendMemory(cwd: string, note: string): string {
-  const file = path.join(cwd, 'CRACKED.md');
-  const text = note.trim().replace(/\s*\n\s*/g, ' ');
-  let prefix = '';
-  if (fs.existsSync(file)) {
-    const cur = fs.readFileSync(file, 'utf8');
-    if (cur.length && !cur.endsWith('\n')) prefix = '\n';
-  } else {
-    prefix = '# Project notes\n\n';
-  }
-  fs.appendFileSync(file, `${prefix}- ${text}\n`);
-  return file;
 }
 
 /** Run the user's status-line command with the session JSON on stdin; resolves to its first line. */

@@ -7,9 +7,9 @@ import { getPath, isUnsafeKey, parseSettingValue, redactSettings, setPath, setti
 import { estimateTokens, estimateToolTokens } from '../core/tokens.js';
 import { addMemoryNote, memoryTargetPath, startupMemoryFiles, type MemoryTarget } from '../prompt/memory.js';
 import { memoryFilePath } from '../prompt/system.js';
-import { userPrompts } from '../session/checkpoints.js';
+import { promptText, userPrompts } from '../session/checkpoints.js';
 import type { SessionStoreExt } from '../session/store.js';
-import type { CommandContext, CommandResult, ContentBlock, Effort, Message, SlashCommand } from '../types.js';
+import type { CommandContext, CommandResult, ContentBlock, Effort, Message, SlashCommand, Usage } from '../types.js';
 import { agentsCommand } from './agents.js';
 import { formatChecks, runDoctor } from './doctor.js';
 import { initPrompt, reviewPrompt, securityReviewPrompt } from './prompts.js';
@@ -210,18 +210,26 @@ export function builtinCommands(): SlashCommand[] {
       description: 'Show token usage and cost for this session',
       run: async (_args, ctx) => {
         const u = ctx.agent.totalUsage;
+        // price each model's tokens at its own rates (subagents and compaction may use other models)
+        const byModel = Object.entries(ctx.agent.usageByModel ?? {});
+        const priced: Array<[string, Usage]> = byModel.length ? byModel : [[ctx.agent.model, u]];
+        const part = (pick: (x: Usage) => Usage) => priced.reduce((sum, [m, x]) => sum + costUsd(m, pick(x)), 0);
         const rows: Array<[string, number, number]> = [
-          ['Input', u.input_tokens, costUsd(ctx.agent.model, { input_tokens: u.input_tokens, output_tokens: 0 })],
-          ['Output', u.output_tokens, costUsd(ctx.agent.model, { input_tokens: 0, output_tokens: u.output_tokens })],
-          ['Cache read', u.cache_read_input_tokens ?? 0, costUsd(ctx.agent.model, { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: u.cache_read_input_tokens ?? 0 })],
-          ['Cache write', u.cache_creation_input_tokens ?? 0, costUsd(ctx.agent.model, { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: u.cache_creation_input_tokens ?? 0 })],
+          ['Input', u.input_tokens, part((x) => ({ input_tokens: x.input_tokens, output_tokens: 0 }))],
+          ['Output', u.output_tokens, part((x) => ({ input_tokens: 0, output_tokens: x.output_tokens }))],
+          ['Cache read', u.cache_read_input_tokens ?? 0, part((x) => ({ input_tokens: 0, output_tokens: 0, cache_read_input_tokens: x.cache_read_input_tokens ?? 0 }))],
+          ['Cache write', u.cache_creation_input_tokens ?? 0, part((x) => ({ input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: x.cache_creation_input_tokens ?? 0 }))],
         ];
-        const lines = rows.map(([k, n, c]) => `${k.padEnd(12)} ${fmtTokens(n).padStart(8)} tokens   ${fmtUsd(c).padStart(9)} (at ${ctx.agent.model} rates)`);
+        const lines = rows.map(([k, n, c]) => `${k.padEnd(12)} ${fmtTokens(n).padStart(8)} tokens   ${fmtUsd(c).padStart(9)}`);
+        if (priced.length > 1) {
+          lines.push('By model:');
+          for (const [m, x] of priced) lines.push(`  ${m}  ${fmtTokens(x.input_tokens + x.output_tokens + (x.cache_read_input_tokens ?? 0) + (x.cache_creation_input_tokens ?? 0))} tokens  ${fmtUsd(costUsd(m, x))}`);
+        }
         return text(
           [
             'Session usage',
             ...lines,
-            `${'Total'.padEnd(12)} ${fmtUsd(ctx.agent.totalCostUsd).padStart(25)} (recorded per request)`,
+            `${'Total'.padEnd(12)} ${fmtUsd(ctx.agent.totalCostUsd).padStart(25)}`,
             `Session time ${fmtDuration(Date.now() - runtime.startedAt)}`,
           ].join('\n'),
         );
@@ -600,7 +608,10 @@ export function builtinCommands(): SlashCommand[] {
             return text([...out, `Could not rewind the conversation: ${err?.message ?? err}`].join('\n'));
           }
           cps?.dropFrom(target.index);
+          // the removed prompt, as typed (userPrompts collapses whitespace), goes back in the input
+          const typed = ctx.agent.messages[target.index];
           ctx.resumeSession(id);
+          ctx.setInput?.(typed ? promptText(typed) : target.text);
           out.push(`Conversation rewound to before prompt ${n}. That prompt was:`, '', target.text);
         }
         return text(out.join('\n'));

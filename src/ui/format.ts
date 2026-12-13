@@ -59,9 +59,41 @@ export function firstLine(s: string): string {
   return i === -1 ? s : s.slice(0, i);
 }
 
+const SGR = /\x1b\[[0-9;]*m/y;
+
+/** Cut to `max` visible characters with a trailing "…"; colour codes do not count and are kept. */
 export function truncateEnd(s: string, max: number): string {
-  if (s.length <= max) return s;
-  return s.slice(0, Math.max(0, max - 1)) + '…';
+  if (!s.includes('\x1b')) {
+    if (s.length <= max) return s;
+    return s.slice(0, Math.max(0, max - 1)) + '…';
+  }
+  let visible = 0;
+  for (let i = 0; i < s.length; ) {
+    SGR.lastIndex = i;
+    const m = SGR.exec(s);
+    if (m) {
+      i += m[0].length;
+      continue;
+    }
+    visible++;
+    i++;
+  }
+  if (visible <= max) return s;
+  let out = '';
+  let kept = 0;
+  for (let i = 0; i < s.length && kept < max - 1; ) {
+    SGR.lastIndex = i;
+    const m = SGR.exec(s);
+    if (m) {
+      out += m[0];
+      i += m[0].length;
+      continue;
+    }
+    out += s[i];
+    kept++;
+    i++;
+  }
+  return out + '\x1b[0m…';
 }
 
 export function plural(n: number, word: string): string {

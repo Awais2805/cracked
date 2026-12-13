@@ -48,7 +48,11 @@ export interface PromptInputProps {
   onInterrupt(): void;
   onCtrlCEmpty(): void;
   onExit(): void;
+  /** whether the shortcuts panel is open (`?` on an empty input toggles it) */
+  showShortcuts?: boolean;
   onShortcutsChange?(show: boolean): void;
+  /** Esc Esc on an empty input: open the rewind picker */
+  onRewind?(): void;
 }
 
 const PASTE_RE = /\[pasted \d+ lines? #\d+\]/g;
@@ -134,7 +138,7 @@ export function PromptInput(p: PromptInputProps) {
       histIdx.current = b.text === '' ? -1 : histIdx.current;
     }
     setBuf(b);
-    p.onShortcutsChange?.(b.text === '?');
+    if (b.text && p.showShortcuts) p.onShortcutsChange?.(false);
   };
 
   const applySuggestion = (s: Suggestion): ed.Buf => {
@@ -262,11 +266,17 @@ export function PromptInput(p: PromptInputProps) {
         p.onInterrupt();
         return true;
       }
-      if (!buf.text) return true;
+      if (p.showShortcuts) {
+        p.onShortcutsChange?.(false);
+        return true;
+      }
+      if (!buf.text && !p.onRewind) return true;
       if (escArmed) {
         if (escTimer.current) clearTimeout(escTimer.current);
         setEscArmed(false);
-        update(ed.EMPTY);
+        // Esc Esc clears the input, or on an empty input goes back to an earlier prompt
+        if (buf.text) update(ed.EMPTY);
+        else p.onRewind?.();
       } else {
         setEscArmed(true);
         if (escTimer.current) clearTimeout(escTimer.current);
@@ -284,6 +294,11 @@ export function PromptInput(p: PromptInputProps) {
           const e = ed.wordRightIndex(buf.text, buf.cursor);
           update({ text: buf.text.slice(0, buf.cursor) + buf.text.slice(e), cursor: buf.cursor });
         }
+        return true;
+      }
+      // `?` on an empty input toggles the shortcuts panel instead of typing
+      if (k.text === '?' && !buf.text) {
+        p.onShortcutsChange?.(!p.showShortcuts);
         return true;
       }
       update(ed.insert(buf, k.text));
@@ -416,7 +431,7 @@ export function PromptInput(p: PromptInputProps) {
         <Text>{prefixed}</Text>
       </Box>
       {suggestions.length > 0 ? <SuggestionList items={suggestions} sel={sel} width={boxW} /> : null}
-      {escArmed && buf.text ? <Text>{'  ' + t.faint('press esc again to clear')}</Text> : null}
+      {escArmed ? <Text>{'  ' + t.faint(buf.text ? 'press esc again to clear' : 'press esc again to rewind')}</Text> : null}
     </Box>
   );
 }

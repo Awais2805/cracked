@@ -51,10 +51,11 @@ export interface PromptRef {
 
 const PROMPT_KEY = 120;
 
-function promptText(m: Message): string {
+/** The text the user typed in a prompt message (hook context left out). */
+export function promptText(m: Message): string {
   if (typeof m.content === 'string') return m.content;
   return m.content
-    .map((b) => (b.type === 'text' && !b.text.startsWith('<hook-context') ? b.text : ''))
+    .map((b) => (b.type === 'text' && !b.text.startsWith('<hook-context') && !b.text.startsWith('<background-agents>') ? b.text : ''))
     .filter(Boolean)
     .join(' ');
 }

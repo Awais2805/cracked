@@ -38,7 +38,7 @@ export const Footer = React.memo(function Footer(p: FooterProps) {
   let left: string;
   if (p.hint) left = t.warn(p.hint);
   else if (p.inputMode === 'bash') left = t.warn('! bash mode') + t.faint(' · runs in the cwd, output joins the context');
-  else if (p.inputMode === 'memory') left = t.violet('# memory mode') + t.faint(' · saved to CRACKED.md');
+  else if (p.inputMode === 'memory') left = t.violet('# memory mode') + t.faint(' · enter picks the memory file');
   else left = modeHint(p.mode) ?? t.faint('? for shortcuts');
   if (p.queued > 0 && !p.hint) left += t.faint(`  ·  ${p.queued} queued`);
   if (p.verbose && !p.hint) left += t.faint('  ·  verbose');

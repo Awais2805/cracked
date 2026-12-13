@@ -372,6 +372,8 @@ export interface SubagentInfo {
   endedAt?: number;
   /** final report of the last run, once it has finished */
   result?: string;
+  /** (optional) finished in the background and the parent model has not been told yet */
+  unannounced?: boolean;
 }
 
 // ───────────────────────────── Agent loop (src/core) ─────────────────────────────
@@ -433,6 +435,8 @@ export interface AgentApi {
   setTools(tools: Tool[]): void;
   /** (optional) subagents started in this session, oldest first */
   listSubagents?(): SubagentInfo[];
+  /** (optional) usage per model id, so costs can be priced at each model's own rates */
+  usageByModel?: Record<string, Usage>;
 }
 
 // ───────────────────────────── Sessions (src/session) ─────────────────────────────
@@ -469,7 +473,7 @@ export type CommandResult =
   | { type: 'prompt'; text: string; label?: string }  // submit to the model as a user turn
   | { type: 'clear' }
   | { type: 'exit' }
-  | { type: 'picker'; picker: 'model' | 'resume' | 'effort' | 'permissions' | 'agents' | 'mcp' | 'config' | 'help' | 'skills' | 'plugins' | 'hooks' }
+  | { type: 'picker'; picker: 'model' | 'resume' | 'effort' | 'permissions' | 'agents' | 'mcp' | 'config' | 'help' | 'skills' | 'plugins' | 'hooks' | 'rewind' }
   | { type: 'none' };
 
 export interface CommandContext {
@@ -484,6 +488,8 @@ export interface CommandContext {
   setPermissionMode(m: PermissionMode): void;
   resumeSession(id: string): void;
   reloadSystemPrompt(): Promise<void>;
+  /** (optional, interactive only) put text in the prompt input, e.g. the prompt a rewind removed */
+  setInput?(text: string): void;
   signal: AbortSignal;
   onEvent(e: AgentEvent): void; // for commands that run the model (e.g. /compact)
 }

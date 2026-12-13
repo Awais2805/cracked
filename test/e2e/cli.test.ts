@@ -30,7 +30,7 @@ describe.skipIf(!fs.existsSync(bundle))('cracked bundle end to end', () => {
   let work: string;
 
   beforeAll(async () => {
-    mock = await startMockApi({ key: KEY });
+    mock = await startMockApi({ key: KEY, bgDelayMs: 800 });
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cracked-e2e-'));
     const home = path.join(tmp, 'home');
     work = path.join(tmp, 'work');
@@ -86,6 +86,33 @@ describe.skipIf(!fs.existsSync(bundle))('cracked bundle end to end', () => {
     expect(events.some((e) => e.type === 'tool_start' && e.name === 'Read')).toBe(true);
     expect(events.at(-1)).toMatchObject({ type: 'result', is_error: false });
     expect(events.at(-1).result).toContain('E2E-MARKER-3');
+  });
+
+  it('print mode waits for a background subagent and answers with its report', async () => {
+    const r = await run(['-p', '--output-format', 'json', 'start a background agent'], env, work);
+    expect(r.code).toBe(0);
+    const res = JSON.parse(r.out.trim());
+    expect(res.is_error).toBe(false);
+    expect(res.result).toContain('BG-REPORT');
+  });
+
+  it('print mode reports each retry on stderr instead of hanging silently', async () => {
+    const child = spawn(process.execPath, [bundle, '-p', 'hi'], { cwd: work, env: { ...env, CRACKED_API_URL: 'http://127.0.0.1:1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let err = '';
+    child.stderr.setEncoding('utf8');
+    const saw = await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), 10_000);
+      child.stderr.on('data', (d) => {
+        err += d;
+        if (/retrying \(attempt 1\)/.test(err)) {
+          clearTimeout(timer);
+          resolve(true);
+        }
+      });
+    });
+    child.kill('SIGKILL');
+    expect(saw).toBe(true);
+    expect(err).toMatch(/retrying \(attempt 1\) in \d+s: Network error/);
   });
 
   it('a rejected key fails with the API error and exit code 1', async () => {
