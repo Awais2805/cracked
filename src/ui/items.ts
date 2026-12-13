@@ -103,7 +103,7 @@ export function messagesToItems(messages: Message[]): Item[] {
 }
 
 /** Transcript items shown when a conversation is resumed: a notice, then up to `max` items. */
-export function resumeItems(messages: Message[], name: string, max = 300): Item[] {
+export function resumeItems(messages: Message[], name: string, max = 300, verb = 'resumed'): Item[] {
   let items = messagesToItems(messages);
   const dropped = items.length > max ? items.length - max : 0;
   if (dropped) items = items.slice(-max);
@@ -111,7 +111,7 @@ export function resumeItems(messages: Message[], name: string, max = 300): Item[
     kind: 'notice',
     id: newId(),
     level: 'info',
-    text: `resumed ${name}` + (dropped ? ` · ${dropped} earlier items not shown` : ''),
+    text: `${verb} ${name}` + (dropped ? ` · ${dropped} earlier items not shown` : ''),
   };
   return [note, ...items];
 }

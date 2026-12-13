@@ -121,7 +121,7 @@ prompt, extensions and each MCP server.
 | --- | --- |
 | `Enter` | Send (while the agent is working, the message is queued) |
 | `Ctrl+J` or `\` then `Enter` | New line |
-| `Esc` | Interrupt the running turn; `Esc Esc` clears the input |
+| `Esc` | Interrupt the running turn; `Esc Esc` clears the input, or on an empty input opens the rewind picker |
 | `Shift+Tab` | Cycle the permission mode (default, accept edits, plan, bypass) |
 | `Ctrl+O` | Toggle verbose tool output |
 | `Ctrl+T` | Show or hide the todo list |
@@ -132,8 +132,8 @@ prompt, extensions and each MCP server.
 | `/` | Slash commands (with completion) |
 | `@` | Mention a file (its path is completed) |
 | `!` | Bash mode: run a shell command directly |
-| `#` | Add a note to `CRACKED.md` in the current directory |
-| `?` | Show the shortcuts panel |
+| `#` | Add a note to memory (then pick project, local, user or auto) |
+| `?` | Show or hide the shortcuts panel (on an empty input) |
 
 ## Slash commands
 
@@ -439,7 +439,10 @@ What a Task call can do:
 - `model` overrides the agent's model for one run.
 - `run_in_background: true` returns the agent id at once. The parent keeps working, is told when the
   subagent finishes (in its next request), and reads the report with the TaskOutput tool (waits by
-  default; `block: false` only checks the status). Background subagents end when cracked exits.
+  default; `block: false` only checks the status). When one finishes while an interactive session is
+  idle, a turn starts on its own so the model can read the report. Print mode (`-p`) waits for
+  background subagents to finish and lets the model read their reports before it answers. Background
+  subagents still running when an interactive session exits are stopped.
 - Every report ends with `agent_id: agent-N`. A later Task call with `resume: "agent-N"` continues
   that subagent with its own earlier context.
 
@@ -507,7 +510,8 @@ once (so cycles stop), and `@` inside code spans or code blocks, or in the middl
 e-mail address, is not an import.
 
 `/init` analyses the repository and writes `CRACKED.md` at the project root. Typing `#` followed by a
-note at the prompt appends it to `CRACKED.md` in the current directory. `/memory add [target] <note>`
+note at the prompt asks where it goes (project `CRACKED.md` at the project root, `local`
+`CRACKED.local.md`, `user` or `auto` memory), appends it there and reloads the system prompt. `/memory add [target] <note>`
 appends to the project (default), `local`, `user` or `auto` file and reloads the system prompt;
 `/memory edit [target]` opens one in your editor; `/memory` lists every file in use.
 
@@ -530,5 +534,7 @@ concurrent changes (for example "always allow" from two sessions) are all kept.
 - Before Write, Edit, MultiEdit or NotebookEdit changes a file, its previous content is saved.
   `/rewind` lists your prompts; `/rewind <n>` puts the files back as they were before prompt `n`
   and removes that prompt and everything after it from the conversation (`code` or `conversation`
-  does only one of the two). Changes made by shell commands are not tracked. Conversations and
+  does only one of the two). The removed prompt is put back in the input so you can edit and resend
+  it. `Esc Esc` on an empty input opens the same rewind as a picker (enter rewinds both, `c` code
+  only, `v` conversation only). Changes made by shell commands are not tracked. Conversations and
   checkpoints older than `cleanupPeriodDays` are deleted at startup.

@@ -19,7 +19,7 @@ import type {
 } from '../types.js';
 import { setTheme, theme, G } from './theme.js';
 import { KeyRouter } from './keys.js';
-import { KeyRouterContext, useKeyHandler, useRawInput, useTerminalSize } from './hooks.js';
+import { KeyRouterContext, useInterval, useKeyHandler, useRawInput, useTerminalSize } from './hooks.js';
 import { newId, resumeItems, type HeaderInfo, type Item } from './items.js';
 import { splitStable, renderMarkdown } from './markdown.js';
 import * as ed from './editor.js';
@@ -28,8 +28,11 @@ import { StatusLine } from './components/Spinner.js';
 import { PromptInput, modeOf } from './components/PromptInput.js';
 import { Footer, TodoPanel, ShortcutsPanel } from './components/Footer.js';
 import { PermissionDialog } from './components/PermissionDialog.js';
-import { Picker, type PickerKind } from './components/Pickers.js';
-import { appendMemory, bashContextMessage, runBash, runStatusLine } from './actions.js';
+import { MemoryTargetPicker, Picker, type PickerKind } from './components/Pickers.js';
+import { bashContextMessage, runBash, runStatusLine } from './actions.js';
+import { addMemoryNote, type MemoryTarget } from '../prompt/memory.js';
+import { memoryFilePath } from '../prompt/system.js';
+import { backgroundFollowUp, unannouncedBackground } from '../core/background.js';
 import { modelAlias, tildify, plural, formatCost } from './format.js';
 import { warmFiles } from './files.js';
 import { wrap } from './markdown.js';
@@ -46,7 +49,8 @@ interface Controller {
 
 type Overlay =
   | { kind: 'permission'; req: PermissionRequest; resolve: (d: PermissionDecision) => void }
-  | { kind: 'picker'; picker: PickerKind };
+  | { kind: 'picker'; picker: PickerKind }
+  | { kind: 'memory'; note: string };
 
 interface LiveState {
   text: string;
@@ -103,6 +107,13 @@ function textOf(m: Message, type: 'text' | 'thinking'): string {
     .map((b) => (b.type === 'text' && type === 'text' ? b.text : b.type === 'thinking' && type === 'thinking' ? b.thinking : ''))
     .filter(Boolean)
     .join('\n\n');
+}
+
+/** The word for the transcript notice after a command switched sessions. */
+export function resumeVerb(commandName: string): string {
+  if (commandName === 'fork' || commandName === 'branch') return 'forked';
+  if (commandName === 'rewind' || commandName === 'checkpoint') return 'rewound';
+  return 'resumed';
 }
 
 /** A session's title for notices, falling back to its id. */
@@ -231,7 +242,8 @@ export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
       } catch {
         /* ignore */
       }
-      setModeState(m);
+      // the manager may refuse a mode (disableBypassPermissionsMode), so show what it actually holds
+      setModeState(deps.permissions.mode ?? m);
     },
     [deps],
   );
@@ -457,7 +469,7 @@ export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
           } catch {
             /* ignore */
           }
-          deps.hooks.run('Notification', { message: 'cracked needs your permission to use ' + req.toolName }).catch(() => {});
+          deps.hooks.run('Notification', { message: 'cracked needs your permission to use ' + req.toolName, notification_type: 'permission_prompt' }).catch(() => {});
         }),
     );
   }, [deps, flushNow, stdout]);
@@ -557,7 +569,7 @@ export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
       syncFromAgent();
       refreshStatusLine();
       if (notify && Date.now() - startedAt > 30_000) {
-        deps.hooks.run('Notification', { message: 'cracked is waiting for your input' }).catch(() => {});
+        deps.hooks.run('Notification', { message: 'cracked is waiting for your input', notification_type: 'idle_prompt' }).catch(() => {});
       }
       // send the next queued message
       if (queueRef.current.length && !exitingRef.current) {
@@ -638,10 +650,10 @@ export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
   );
 
   const resume = useCallback(
-    (id: string) => {
+    (id: string, verb = 'resumed') => {
       try {
         const agent = deps.switchSession(id);
-        resetForNewAgent(agent, resumeItems(agent.messages ?? [], sessionName(deps, id)));
+        resetForNewAgent(agent, resumeItems(agent.messages ?? [], sessionName(deps, id), undefined, verb));
         setTimeout(syncFromAgent, 0);
       } catch (e) {
         pushStatic({ kind: 'notice', id: newId(), level: 'error', text: `could not resume: ${(e as Error).message}` });
@@ -686,8 +698,9 @@ export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
         mcp: deps.mcp,
         commands: deps.commands,
         setPermissionMode: (pm) => setMode(pm),
-        resumeSession: (id) => resume(id),
+        resumeSession: (id) => resume(id, resumeVerb(cmd.name)),
         reloadSystemPrompt: () => deps.reloadSystemPrompt(),
+        setInput: (value) => setBuf({ text: value, cursor: value.length }),
         signal: ac.signal,
         onEvent,
       };
@@ -758,11 +771,11 @@ export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
   );
 
   const runMemory = useCallback(
-    (note: string) => {
+    async (note: string, target: MemoryTarget) => {
       try {
-        const file = appendMemory(deps.config.cwd, note);
+        const file = addMemoryNote(deps.config, note, target, memoryFilePath(deps.config));
         pushStatic({ kind: 'memory', id: newId(), text: note, file: tildify(file) });
-        deps.reloadSystemPrompt().catch(() => {});
+        await deps.reloadSystemPrompt();
       } catch (e) {
         pushStatic({ kind: 'notice', id: newId(), level: 'error', text: `could not save memory: ${(e as Error).message}` });
       }
@@ -780,7 +793,7 @@ export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
       const mode = modeOf(text);
       if (mode === 'memory') {
         const note = text.slice(1).trim();
-        if (note) runMemory(note);
+        if (note) setOverlays((o) => [...o, { kind: 'memory', note }]);
         return;
       }
       if (runningRef.current) {
@@ -841,6 +854,28 @@ export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ───── background subagents: when one finishes while idle, let the model see its report ─────
+  const bgTriggered = useRef(new Set<string>());
+  useInterval(() => {
+    if (runningRef.current || exitingRef.current || queueRef.current.length) return;
+    let done: ReturnType<typeof unannouncedBackground> = [];
+    try {
+      done = unannouncedBackground(agentRef.current.listSubagents?.() ?? []).filter((s) => !bgTriggered.current.has(s.id));
+    } catch {
+      return;
+    }
+    if (!done.length) return;
+    // once per subagent, so a failing follow-up turn does not loop
+    for (const s of done) bgTriggered.current.add(s.id);
+    pushStatic({
+      kind: 'notice',
+      id: newId(),
+      level: 'info',
+      text: done.map((s) => `background agent ${s.id} (${s.agentType}) ${s.status}`).join(' · '),
+    });
+    void runTurn(backgroundFollowUp(done), false);
+  }, 1000);
 
   // ───── global keys ─────
   const onCtrlCEmpty = useCallback(() => {
@@ -916,6 +951,16 @@ export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
         <Box marginTop={1} flexDirection="column">
           {active?.kind === 'permission' ? (
             <PermissionDialog key={active.req.toolName + active.req.summary} req={active.req} width={width - 1} onDone={resolvePermission} />
+          ) : active?.kind === 'memory' ? (
+            <MemoryTargetPicker
+              deps={deps}
+              note={active.note}
+              width={width - 1}
+              onDone={(target) => {
+                setOverlays((o) => o.filter((x) => x !== active));
+                if (target) void runMemory(active.note, target);
+              }}
+            />
           ) : active?.kind === 'picker' ? (
             <Picker
               kind={active.picker}
@@ -931,6 +976,7 @@ export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
                 setOverlays((o) => o.filter((x) => x !== active));
                 resume(id);
               }}
+              onCommand={(cmdText) => void runCommand(cmdText)}
             />
           ) : (
             <PromptInput
@@ -947,7 +993,9 @@ export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
               onInterrupt={interrupt}
               onCtrlCEmpty={onCtrlCEmpty}
               onExit={doExit}
+              showShortcuts={showShortcuts}
               onShortcutsChange={setShowShortcuts}
+              onRewind={() => setOverlays((o) => [...o, { kind: 'picker', picker: 'rewind' }])}
             />
           )}
           {!active && showShortcuts ? <ShortcutsPanel width={width} /> : null}

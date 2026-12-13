@@ -6,6 +6,7 @@ import { askYesNo } from './config/trust.js';
 import { allCommands, findCommand, parseSlash } from './commands/index.js';
 import { setRuntime, type BackgroundShellInfo } from './commands/runtime.js';
 import { Agent } from './core/agent.js';
+import { backgroundFollowUp, unannouncedBackground, waitForBackground } from './core/background.js';
 import { createHookRunner } from './core/hooks.js';
 import { loadExtensions, pluginHooks } from './extensions/index.js';
 import { createMcpManager } from './mcp/index.js';
@@ -38,6 +39,8 @@ export interface MainExtras {
 }
 
 const MCP_PRINT_WAIT_MS = 30_000;
+/** follow-up turns print mode runs for background subagents that finish after the answer */
+const MAX_BACKGROUND_ROUNDS = 5;
 const SHUTDOWN_HOOK_MS = 5_000;
 const MCP_CLOSE_MS = 3_000;
 
@@ -510,14 +513,14 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
         pending.push(emitJson({ ...e, session_id: agent.sessionId }));
         return;
       }
+      // one line per retry on stderr (json output stays clean); otherwise a dead API looks like a hang
+      if (e.type === 'retry') process.stderr.write(`retrying (attempt ${e.attempt}) in ${Math.round(e.delayMs / 1000)}s: ${e.error}\n`);
       if (format === 'text') {
         if (e.type === 'text_delta') {
           if (e.text) endedWithNewline = e.text.endsWith('\n');
           pending.push(writeOut(e.text));
         } else if (e.type === 'notice' && e.level !== 'info') {
           process.stderr.write(`${e.level}: ${e.text}\n`);
-        } else if (e.type === 'retry' && config.verbose) {
-          process.stderr.write(`retrying (attempt ${e.attempt}) after ${Math.round(e.delayMs / 1000)}s: ${e.error}\n`);
         } else if (e.type === 'tool_start' && config.verbose) {
           process.stderr.write(`> ${e.label}\n`);
         }
@@ -589,6 +592,14 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
 
     try {
       await agent.run(prompt, onEvent, controller.signal);
+      // like an interactive session, let background subagents finish and give the model their
+      // reports before answering (they would otherwise be killed when cracked exits)
+      for (let round = 0; round < MAX_BACKGROUND_ROUNDS && !controller.signal.aborted; round++) {
+        await waitForBackground(agent, controller.signal);
+        const done = unannouncedBackground(agent.listSubagents?.() ?? []);
+        if (!done.length || controller.signal.aborted) break;
+        await agent.run(backgroundFollowUp(done), onEvent, controller.signal);
+      }
     } catch (err: any) {
       isError = true;
       errorText = String(err?.message ?? err);

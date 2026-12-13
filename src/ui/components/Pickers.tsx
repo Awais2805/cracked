@@ -1,12 +1,18 @@
+import path from 'node:path';
 import React, { useMemo, useState } from 'react';
+import chalk from 'chalk';
 import type { AppDeps, AgentApi, Effort } from '../../types.js';
 import { theme } from '../theme.js';
+import { userPrompts } from '../../session/checkpoints.js';
+import { runtime } from '../../commands/runtime.js';
+import { memoryTargetPath, type MemoryTarget } from '../../prompt/memory.js';
+import { memoryFilePath } from '../../prompt/system.js';
 import { SelectList, type SelectItem } from './SelectList.js';
 import { TextField } from './TextField.js';
-import { formatTokens, plural, relativeTime, truncateEnd } from '../format.js';
+import { formatTokens, plural, relativeTime, tildify, truncateEnd } from '../format.js';
 
 export type PickerKind =
-  | 'model' | 'resume' | 'effort' | 'permissions' | 'agents' | 'mcp' | 'config' | 'help' | 'skills' | 'plugins' | 'hooks';
+  | 'model' | 'resume' | 'effort' | 'permissions' | 'agents' | 'mcp' | 'config' | 'help' | 'skills' | 'plugins' | 'hooks' | 'rewind';
 
 export interface PickerProps {
   kind: PickerKind;
@@ -15,6 +21,8 @@ export interface PickerProps {
   width: number;
   onClose(message?: string): void;
   onResume(id: string): void;
+  /** run a slash command (the rewind picker runs /rewind <n>) */
+  onCommand?(text: string): void;
 }
 
 const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -36,6 +44,8 @@ export function Picker(p: PickerProps) {
       return <ResumePicker {...p} />;
     case 'permissions':
       return <PermissionsPicker {...p} />;
+    case 'rewind':
+      return <RewindPicker {...p} />;
     default:
       return <InfoPicker {...p} />;
   }
@@ -235,7 +245,7 @@ function InfoPicker({ kind, deps, width, onClose }: PickerProps) {
   );
 }
 
-function buildInfo(kind: PickerKind, deps: AppDeps): { title: string; items: SelectItem[]; selectable: boolean } {
+export function buildInfo(kind: PickerKind, deps: AppDeps): { title: string; items: SelectItem[]; selectable: boolean } {
   const t = theme();
   try {
     switch (kind) {
@@ -243,7 +253,14 @@ function buildInfo(kind: PickerKind, deps: AppDeps): { title: string; items: Sel
         return {
           title: 'Agents',
           selectable: false,
-          items: deps.extensions.agents.map((a) => ({ value: a.name, label: a.name, hint: a.source + (a.model ? ` · ${a.model}` : ''), detail: a.description })),
+          items: deps.extensions.agents.map((a) => ({
+            value: a.name,
+            label: a.name,
+            hint: [a.source, a.model, a.color ? agentColor(a.color)('●') + ' ' + a.color : '', a.readOnly ? t.warn('read-only') : '']
+              .filter(Boolean)
+              .join(' · '),
+            detail: a.description,
+          })),
         };
       case 'skills':
         return {
@@ -330,4 +347,85 @@ function buildInfo(kind: PickerKind, deps: AppDeps): { title: string; items: Sel
   } catch (e) {
     return { title: kind, selectable: false, items: [{ value: 'err', label: 'error', detail: (e as Error).message }] };
   }
+}
+
+/** Paint with an agent file's `color` (a chalk colour name, a few extra names, or #hex). */
+export function agentColor(name: string): (s: string) => string {
+  const n = name.trim().toLowerCase();
+  const extra: Record<string, string> = { purple: '#a855f7', orange: '#f97316', pink: '#ec4899' };
+  const hex = /^#[0-9a-f]{6}$/i.test(n) ? n : extra[n];
+  if (hex) return chalk.hex(hex);
+  const fn = (chalk as unknown as Record<string, unknown>)[n];
+  return typeof fn === 'function' && /^[a-z]+$/.test(n) ? (fn as (s: string) => string) : (s: string) => s;
+}
+
+/** Esc Esc on an empty prompt: pick a prompt to go back to (runs /rewind <n>). */
+function RewindPicker({ agent, width, onClose, onCommand }: PickerProps) {
+  const t = theme();
+  const items: SelectItem[] = useMemo(() => {
+    const prompts = userPrompts(agent.messages ?? []);
+    const cps = runtime.getCheckpoints?.();
+    return prompts.map((pr, i) => {
+      const changed = cps?.changedSince(pr.index, prompts).length ?? 0;
+      return {
+        value: String(i + 1),
+        label: truncateEnd(pr.text, 60),
+        hint: `#${i + 1}`,
+        detail: changed ? `${plural(changed, 'file')} changed since` : undefined,
+      };
+    });
+  }, [agent]);
+  const run = (n: string, mode: string) => {
+    onClose();
+    onCommand?.(`/rewind ${n} ${mode}`);
+  };
+  return (
+    <SelectList
+      title="Rewind to before a prompt"
+      subtitle={items.length ? t.faint('files and conversation go back; the prompt returns to the input') : undefined}
+      items={items}
+      width={width}
+      initialIndex={items.length - 1}
+      footer="↑/↓ select · enter both · c code only · v conversation only · esc cancel"
+      onCancel={() => onClose()}
+      onKey={(k, it) => {
+        if (!it || k.name !== 'char' || (k.text !== 'c' && k.text !== 'v')) return false;
+        run(it.value, k.text === 'c' ? 'code' : 'conversation');
+        return true;
+      }}
+      onSelect={(it) => run(it.value, 'both')}
+    />
+  );
+}
+
+const MEMORY_TARGETS: Array<{ target: MemoryTarget; label: string; hint: string }> = [
+  { target: 'project', label: 'project', hint: 'shared with the team' },
+  { target: 'local', label: 'local', hint: 'only you, this project' },
+  { target: 'user', label: 'user', hint: 'only you, every project' },
+  { target: 'auto', label: 'auto', hint: 'auto memory, this project' },
+];
+
+/** `#note`: choose which memory file the note goes to. */
+export function MemoryTargetPicker({ deps, note, width, onDone }: { deps: AppDeps; note: string; width: number; onDone(target: MemoryTarget | null): void }) {
+  const items: SelectItem[] = MEMORY_TARGETS.map((m) => {
+    let file = '';
+    try {
+      const abs = memoryTargetPath(deps.config, m.target, memoryFilePath(deps.config));
+      const rel = path.relative(deps.config.cwd, abs);
+      file = rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : tildify(abs);
+    } catch {
+      /* path unknown */
+    }
+    return { value: m.target, label: m.label, hint: m.hint, detail: file };
+  });
+  return (
+    <SelectList
+      title="Save note to memory"
+      subtitle={truncateEnd(note, Math.max(10, width - 30))}
+      items={items}
+      width={width}
+      onCancel={() => onDone(null)}
+      onSelect={(it) => onDone(it.value as MemoryTarget)}
+    />
+  );
 }

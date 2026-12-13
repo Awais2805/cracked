@@ -5,5 +5,5 @@ export interface MockApi {
   requests: any[];
   close(): Promise<void>;
 }
-export function startMockApi(opts?: { port?: number; key?: string }): Promise<MockApi>;
-export function plan(body: unknown): { text?: string; tool?: { name: string; input: unknown }; delayMs?: number; chunks?: number };
+export function startMockApi(opts?: { port?: number; key?: string; bgDelayMs?: number }): Promise<MockApi>;
+export function plan(body: unknown, opts?: { bgDelayMs?: number }): { text?: string; tool?: { name: string; input: unknown }; delayMs?: number; chunks?: number; waitMs?: number };
