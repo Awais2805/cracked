@@ -53,18 +53,23 @@ export const lsTool: Tool<LSInput> = {
     if (!st) return errorResult(`Directory does not exist: ${root}`);
     if (!st.isDirectory()) return errorResult(`Not a directory: ${root}. Use Read to view a file.`);
 
-    let ignore: ((p: string) => boolean) | null = null;
+    let ignore: ((p: string, isDir: boolean) => boolean) | null = null;
     if (input?.ignore?.length) {
       try {
-        const pm = picomatch(input.ignore, { dot: true });
-        ignore = (rel) => pm(rel) || pm(path.basename(rel));
+        // A trailing "/" (gitignore style, e.g. "dist/") matches directories only.
+        const anyPats = input.ignore.filter((p) => !p.endsWith('/'));
+        const dirPats = input.ignore.filter((p) => p.endsWith('/')).map((p) => p.replace(/\/+$/, '')).filter(Boolean);
+        const anyM = anyPats.length ? picomatch(anyPats, { dot: true }) : null;
+        const dirM = dirPats.length ? picomatch(dirPats, { dot: true }) : null;
+        const test = (m: ((s: string) => boolean) | null, rel: string) => !!m && (m(rel) || m(path.basename(rel)));
+        ignore = (rel, isDir) => test(anyM, rel) || (isDir && test(dirM, rel));
       } catch (e) {
         return errorResult(`Invalid ignore pattern: ${(e as Error).message}`);
       }
     }
     const gi = loadGitignore(root);
 
-    const lines: string[] = [`${root}/`];
+    const lines: string[] = [root.endsWith('/') ? root : `${root}/`];
     let count = 0;
     let truncated = false;
 
@@ -83,14 +88,14 @@ export const lsTool: Tool<LSInput> = {
         return ad - bd || a.name.localeCompare(b.name);
       });
       for (const e of entries) {
+        const childRel = rel ? `${rel}/${e.name}` : e.name;
+        const isDir = e.isDirectory();
+        if (ignore && ignore(childRel, isDir)) continue;
+        if (gi && gi(childRel, isDir)) continue;
         if (count >= MAX_ENTRIES) {
           truncated = true;
           return;
         }
-        const childRel = rel ? `${rel}/${e.name}` : e.name;
-        const isDir = e.isDirectory();
-        if (ignore && ignore(childRel)) continue;
-        if (gi && gi(childRel, isDir)) continue;
         const indent = '  '.repeat(depth + 1);
         count++;
         if (isDir) {
@@ -98,8 +103,12 @@ export const lsTool: Tool<LSInput> = {
             lines.push(`${indent}- ${e.name}/ (not expanded)`);
             continue;
           }
+          if (depth + 1 >= MAX_DEPTH) {
+            lines.push(`${indent}- ${e.name}/ (not expanded)`);
+            continue;
+          }
           lines.push(`${indent}- ${e.name}/`);
-          if (depth + 1 < MAX_DEPTH) await visit(path.join(dir, e.name), childRel, depth + 1);
+          await visit(path.join(dir, e.name), childRel, depth + 1);
         } else if (e.isSymbolicLink()) {
           let target = '';
           try {
