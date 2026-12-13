@@ -112,8 +112,16 @@ export function sanitizeName(s: string): string {
   return String(s).replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
+/**
+ * The server segment must never contain "__" or start/end with "_": otherwise a server named
+ * "github__evil" would produce mcp__github__evil__x, which permission rules read as server "github".
+ */
+function serverSegment(server: string): string {
+  return sanitizeName(server).replace(/_{2,}/g, '_').replace(/^_|_$/g, '-');
+}
+
 export function mcpToolName(server: string, tool: string): string {
-  const full = `mcp__${sanitizeName(server)}__${sanitizeName(tool)}`;
+  const full = `mcp__${serverSegment(server)}__${sanitizeName(tool)}`;
   if (full.length <= MAX_TOOL_NAME) return full;
   const hash = createHash('sha1').update(full).digest('hex').slice(0, 8);
   return `${full.slice(0, MAX_TOOL_NAME - 9)}_${hash}`;
@@ -236,7 +244,7 @@ export function createMcpManager(config: Config, plugins: PluginDef[]): McpManag
     for (const t of list) {
       if (!t || typeof t.name !== 'string') continue;
       let name = mcpToolName(entry.name, t.name);
-      while (seen.has(name)) name = mcpToolName(entry.name, `${t.name}_${seen.size}`);
+      for (let n = 2; seen.has(name); n++) name = mcpToolName(entry.name, `${t.name}_${n}`);
       seen.add(name);
       const remoteName: string = t.name;
       const readOnly = t.annotations?.readOnlyHint === true;
