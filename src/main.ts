@@ -413,11 +413,27 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
     let errorText = '';
     let endedWithNewline = true;
     let turns = 0;
+    // the answer of THIS run (agent.messages may hold earlier turns of a resumed session)
+    let lastAssistant: Message | undefined;
     const emitJson = (obj: unknown) => writeOut(JSON.stringify(obj) + '\n');
+    // the README's result object: {type:"result", result, session_id, usage, cost_usd, is_error, ...}
+    const resultObject = (subtype: string, result: string, failed: boolean, error: string) => ({
+      type: 'result',
+      subtype,
+      result,
+      session_id: agent.sessionId,
+      usage: agent.totalUsage,
+      cost_usd: agent.totalCostUsd,
+      is_error: failed,
+      num_turns: turns,
+      duration_ms: Date.now() - started,
+      ...(failed && error ? { error } : {}),
+    });
     const pending: Promise<void>[] = [];
 
     const onEvent = (e: AgentEvent) => {
       if (e.type === 'turn_start') turns++;
+      if (e.type === 'assistant_message') lastAssistant = e.message;
       if (e.type === 'notice' && e.level === 'error') {
         isError = true;
         errorText = e.text;
@@ -481,14 +497,19 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
           prompt = r.text;
         } else {
           const out = r.type === 'text' ? r.text : r.type === 'picker' ? `/${cmd.name} is interactive; run it inside cracked.` : '';
+          const failed = r.type === 'picker' || isError || controller.signal.aborted;
+          await Promise.all(pending);
           if (format === 'text') await writeOut(out ? `${out}\n` : '');
-          else await emitJson({ type: 'result', subtype: 'command', result: out, session_id: agent.sessionId, is_error: r.type === 'picker' });
+          else await emitJson(resultObject('command', out, failed, failed ? errorText || (controller.signal.aborted ? 'interrupted' : '') : ''));
           process.off('SIGINT', onSigint);
           await shutdown('exit');
-          return r.type === 'picker' ? 1 : 0;
+          return failed ? 1 : 0;
         }
       } catch (err: any) {
-        process.stderr.write(`/${cmd.name} failed: ${err?.message ?? err}\n`);
+        const msg = `/${cmd.name} failed: ${err?.message ?? err}`;
+        await Promise.all(pending);
+        if (format === 'text') process.stderr.write(`${msg}\n`);
+        else await emitJson(resultObject('error', msg, true, msg));
         process.off('SIGINT', onSigint);
         await shutdown('exit');
         return 1;
@@ -508,23 +529,11 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
     }
     await Promise.all(pending);
 
-    const last = [...agent.messages].reverse().find((m) => m.role === 'assistant');
-    const result = textOf(last);
+    const result = textOf(lastAssistant);
     if (format === 'text') {
       if (!endedWithNewline) await writeOut('\n');
     } else {
-      await emitJson({
-        type: 'result',
-        subtype: isError ? 'error' : 'success',
-        result: isError && !result ? errorText : result,
-        session_id: agent.sessionId,
-        usage: agent.totalUsage,
-        cost_usd: agent.totalCostUsd,
-        is_error: isError,
-        num_turns: turns,
-        duration_ms: Date.now() - started,
-        ...(isError && errorText ? { error: errorText } : {}),
-      });
+      await emitJson(resultObject(isError ? 'error' : 'success', isError && !result ? errorText : result, isError, errorText));
     }
     process.off('SIGINT', onSigint);
     await shutdown('exit');
