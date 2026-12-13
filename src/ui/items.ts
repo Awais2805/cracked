@@ -102,6 +102,20 @@ export function messagesToItems(messages: Message[]): Item[] {
   return items;
 }
 
+/** Transcript items shown when a conversation is resumed: a notice, then up to `max` items. */
+export function resumeItems(messages: Message[], name: string, max = 300): Item[] {
+  let items = messagesToItems(messages);
+  const dropped = items.length > max ? items.length - max : 0;
+  if (dropped) items = items.slice(-max);
+  const note: Item = {
+    kind: 'notice',
+    id: newId(),
+    level: 'info',
+    text: `resumed ${name}` + (dropped ? ` · ${dropped} earlier items not shown` : ''),
+  };
+  return [note, ...items];
+}
+
 function userItemFromText(text: string): Item {
   const bash = /^<bash-input>([\s\S]*?)<\/bash-input>/.exec(text);
   if (bash) {

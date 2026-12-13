@@ -9,4 +9,9 @@ while [ -L "$self" ]; do
   esac
 done
 dir=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd -P)
-exec node "$dir/../dist/cracked.mjs" "$@"
+bundle="$dir/../dist/cracked.mjs"
+if [ ! -f "$bundle" ]; then
+  echo "cracked: $bundle not found; run 'npm run build' in $(dirname -- "$dir") first" >&2
+  exit 1
+fi
+exec node "$bundle" "$@"

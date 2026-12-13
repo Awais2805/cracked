@@ -44,9 +44,10 @@ export class KeyParser {
       this.pasteBuf = null;
       s = s.slice(endIdx + PASTE_END.length);
     }
-    // Unbracketed paste heuristic: a long chunk with newlines and no escapes is a paste.
-    // (a single trailing enter after a few coalesced keystrokes is still treated as typing)
-    if (s.length > 3 && !s.includes('\x1b') && /[^\r\n]/.test(s) && (/[\r\n]/.test(s.slice(0, -1)) || (s.length > 64 && /[\r\n]/.test(s)))) {
+    // Unbracketed paste heuristic: a chunk with a line break before its last character and no
+    // escapes is a paste. One trailing enter after coalesced keystrokes (typed fast, over ssh,
+    // or sent by tmux) is still typing, however long the line, so it submits.
+    if (s.length > 3 && !s.includes('\x1b') && /[^\r\n]/.test(s) && /[\r\n]/.test(s.slice(0, -1))) {
       out.push({ name: 'paste', text: s });
       return out;
     }

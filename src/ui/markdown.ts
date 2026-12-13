@@ -17,7 +17,7 @@ export interface MdOptions {
   noHighlight?: boolean;
 }
 
-const BULLETS = ['•', '◦', '▪', '▫'];
+const BULLETS = ['•', '◦', '▸', '▹'];
 
 export function unescapeHtml(s: string): string {
   return s
