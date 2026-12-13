@@ -7,6 +7,10 @@ import type { Message, SessionMeta, SessionStore } from '../types.js';
 
 const TITLE_MAX = 80;
 const HEAD_CHUNK = 64 * 1024;
+/** temp files from writeFileAtomic (`.<id>.jsonl.<pid>.<ms>.<rand>.tmp`) that a crash left behind */
+const ORPHAN_TMP = /^\..+\.jsonl\.\d+\.\d+\.[a-z0-9]*\.tmp$/;
+/** a temp file older than this cannot belong to a save still in flight */
+const ORPHAN_AGE_MS = 60 * 60 * 1000;
 
 interface MetaRecord extends Omit<SessionMeta, 'path'> {
   type: 'meta';
@@ -167,6 +171,8 @@ export function createSessionStore(stateDir: string): SessionStoreExt {
       if (!meta?.title) m.title = titleFrom(messages) || m.title;
       const record: MetaRecord = { type: 'meta', version: 1, ...m };
       const lines = [JSON.stringify(record), ...messages.map((message) => JSON.stringify({ type: 'message', message }))];
+      // transcripts can hold secrets: keep new session dirs private to the owner
+      fs.mkdirSync(path.dirname(entry.file), { recursive: true, mode: 0o700 });
       writeFileAtomic(entry.file, lines.join('\n') + '\n', 0o600);
     },
 
@@ -224,6 +230,7 @@ export function createSessionStore(stateDir: string): SessionStoreExt {
     cleanup(days: number): number {
       if (!Number.isFinite(days) || days <= 0) return 0;
       const cutoff = Date.now() - days * 86_400_000;
+      const tmpCutoff = Math.max(cutoff, Date.now() - ORPHAN_AGE_MS);
       let removed = 0;
       for (const dir of projectDirs()) {
         let names: string[] = [];
@@ -233,12 +240,13 @@ export function createSessionStore(stateDir: string): SessionStoreExt {
           continue;
         }
         for (const n of names) {
-          if (!n.endsWith('.jsonl')) continue;
+          const orphan = ORPHAN_TMP.test(n);
+          if (!orphan && !n.endsWith('.jsonl')) continue;
           const f = path.join(dir, n);
           try {
-            if (fs.statSync(f).mtimeMs < cutoff) {
+            if (fs.statSync(f).mtimeMs < (orphan ? tmpCutoff : cutoff)) {
               fs.unlinkSync(f);
-              removed++;
+              if (!orphan) removed++;
             }
           } catch {
             /* raced with another process */
