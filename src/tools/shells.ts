@@ -7,6 +7,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 
 /** Keeps the first and the last `limit` characters of a stream, counting what was dropped. */
 export class HeadTailBuffer {
@@ -167,8 +168,8 @@ export function startBackgroundShell(command: string, cwd: string, env: NodeJS.P
     droppedUnread: 0,
     totalChars: 0,
   };
-  const onData = (buf: Buffer) => {
-    const s = buf.toString('utf8');
+  const append = (s: string) => {
+    if (!s) return;
     shell.totalChars += s.length;
     shell.unread += s;
     if (shell.unread.length > MAX_UNREAD) {
@@ -177,8 +178,13 @@ export function startBackgroundShell(command: string, cwd: string, env: NodeJS.P
       shell.droppedUnread += drop;
     }
   };
-  child.stdout?.on('data', onData);
-  child.stderr?.on('data', onData);
+  // One decoder per stream, so a multi-byte character split across chunks is not mangled.
+  for (const stream of [child.stdout, child.stderr]) {
+    if (!stream) continue;
+    const decoder = new StringDecoder('utf8');
+    stream.on('data', (buf: Buffer) => append(decoder.write(buf)));
+    stream.on('end', () => append(decoder.end()));
+  }
   child.on('error', (err) => {
     shell.unread += `\n[failed to start: ${err.message}]\n`;
     shell.status = 'failed';
@@ -206,11 +212,20 @@ export function listShells(): BackgroundShell[] {
   return [...shells.values()];
 }
 
-/** Take the unread output of a shell, resetting it. */
-export function takeUnread(shell: BackgroundShell): { text: string; dropped: number } {
-  const text = shell.unread;
+/**
+ * Take the unread output of a shell, resetting it. With `wholeLines`, a trailing partial line of a
+ * running shell stays unread, so a line-based filter sees it whole on a later call.
+ */
+export function takeUnread(shell: BackgroundShell, wholeLines = false): { text: string; dropped: number } {
+  let text = shell.unread;
+  let rest = '';
+  if (wholeLines && shell.status === 'running') {
+    const nl = text.lastIndexOf('\n');
+    rest = text.slice(nl + 1);
+    text = text.slice(0, nl + 1);
+  }
   const dropped = shell.droppedUnread;
-  shell.unread = '';
+  shell.unread = rest;
   shell.droppedUnread = 0;
   return { text, dropped };
 }
