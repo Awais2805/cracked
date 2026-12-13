@@ -39,6 +39,19 @@ function isDir(p: string): boolean {
   }
 }
 
+/** Missing paths are normal (most extension dirs do not exist); anything else is worth reporting. */
+function unexpected(err: any): boolean {
+  return err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR';
+}
+
+function realOr(p: string): string {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
 function readMd(file: string, warnings: string[]) {
   let st: fs.Stats;
   try {
@@ -71,13 +84,26 @@ function firstLine(body: string): string {
   return '';
 }
 
-function mdFiles(dir: string, recursive: boolean): string[] {
+function mdFiles(dir: string, recursive: boolean, warnings: string[]): string[] {
   const out: string[] = [];
+  // real paths of the directories being walked, so a symlink back up the tree is not followed
+  const ancestors = new Set<string>();
   const walk = (d: string, depth: number) => {
+    const real = realOr(d);
+    if (ancestors.has(real)) return;
+    ancestors.add(real);
+    try {
+      scan(d, depth);
+    } finally {
+      ancestors.delete(real);
+    }
+  };
+  const scan = (d: string, depth: number) => {
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(d, { withFileTypes: true });
-    } catch {
+    } catch (err: any) {
+      if (unexpected(err)) warnings.push(`${d}: ${err?.message ?? err}`);
       return;
     }
     for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
@@ -102,13 +128,19 @@ function loadSkills(dir: string, scope: Scope, warnings: string[]): SkillDef[] {
   let entries: string[];
   try {
     entries = fs.readdirSync(dir).sort();
-  } catch {
+  } catch (err: any) {
+    if (unexpected(err)) warnings.push(`${dir}: ${err?.message ?? err}`);
     return out;
   }
   for (const entry of entries) {
     const skillDir = path.join(dir, entry);
     const file = path.join(skillDir, 'SKILL.md');
-    if (!fs.existsSync(file)) continue;
+    try {
+      fs.statSync(file);
+    } catch (err: any) {
+      if (unexpected(err)) warnings.push(`${skillDir}: ${err?.message ?? err}`);
+      continue;
+    }
     const parsed = readMd(file, warnings);
     if (!parsed) continue;
     const name = str(parsed.data.name) ?? entry;
@@ -135,7 +167,7 @@ function loadSkills(dir: string, scope: Scope, warnings: string[]): SkillDef[] {
 
 function loadAgents(dir: string, scope: Scope, warnings: string[]): AgentDef[] {
   const out: AgentDef[] = [];
-  for (const file of mdFiles(dir, false)) {
+  for (const file of mdFiles(dir, false, warnings)) {
     const parsed = readMd(file, warnings);
     if (!parsed) continue;
     const base = path.basename(file, path.extname(file));
@@ -162,7 +194,7 @@ function loadAgents(dir: string, scope: Scope, warnings: string[]): AgentDef[] {
 
 function loadCommands(dir: string, scope: Scope, warnings: string[]): CommandDef[] {
   const out: CommandDef[] = [];
-  for (const file of mdFiles(dir, true)) {
+  for (const file of mdFiles(dir, true, warnings)) {
     const parsed = readMd(file, warnings);
     if (!parsed) continue;
     const rel = path.relative(dir, file).replace(/\.md$/i, '');
@@ -194,7 +226,7 @@ function loadCommands(dir: string, scope: Scope, warnings: string[]): CommandDef
 
 function loadOutputStyles(dir: string, source: string, warnings: string[]): OutputStyleDef[] {
   const out: OutputStyleDef[] = [];
-  for (const file of mdFiles(dir, false)) {
+  for (const file of mdFiles(dir, false, warnings)) {
     const parsed = readMd(file, warnings);
     if (!parsed) continue;
     const name = str(parsed.data.name) ?? path.basename(file, path.extname(file));
@@ -227,7 +259,7 @@ async function loadAll(config: Config, warnings: string[]) {
   const projectDir = path.join(projectRoot, '.cracked');
   // the project .cracked directory coincides with the shared home when working from ~; its
   // contents then are not project extensions
-  const projectIsHome = path.resolve(projectDir) === path.resolve(config.homeDir);
+  const projectIsHome = realOr(projectDir) === realOr(config.homeDir);
   const plugins = discoverPlugins({ stateDir: config.stateDir, homeDir: config.homeDir, settings: config.settings }, warnings);
   const enabled = plugins.filter((p) => p.def.enabled);
 
