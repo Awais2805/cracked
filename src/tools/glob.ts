@@ -21,13 +21,33 @@ const DESCRIPTION = `Find files whose paths match a glob pattern, newest first.
 - Use this to locate files by name. To search inside files use Grep. For open-ended exploration that may take many rounds of searching, consider delegating to the Task tool.
 - You can run several Glob calls in parallel when looking for different things.`;
 
-/** Split an absolute or ~ pattern into a base directory and a relative glob. */
+/**
+ * Split a pattern into a base directory and a glob relative to it. Absolute and ~ patterns carry
+ * their own base; leading ./ and ../ segments of a relative pattern move the base up from `cwd`.
+ */
 function splitPattern(pattern: string, cwd: string): { base: string; glob: string } {
   const expanded = expandHome(pattern);
-  if (!path.isAbsolute(expanded)) return { base: cwd, glob: expanded.replace(/^\.\//, '') };
+  if (!path.isAbsolute(expanded)) {
+    let base = cwd;
+    let glob = expanded;
+    for (;;) {
+      if (glob.startsWith('./')) glob = glob.slice(2);
+      else if (glob.startsWith('../')) {
+        base = path.join(base, '..');
+        glob = glob.slice(3);
+      } else break;
+    }
+    return { base, glob };
+  }
   const scan = picomatch.scan(expanded);
   if (!scan.isGlob) return { base: path.dirname(expanded), glob: path.basename(expanded) };
   return { base: scan.base || '/', glob: scan.glob };
+}
+
+/** The "path" argument, or undefined when it is empty or a stringified null/undefined. */
+function searchPathArg(p: unknown): string | undefined {
+  if (typeof p !== 'string' || !p.trim() || p === 'undefined' || p === 'null') return undefined;
+  return p;
 }
 
 export const globTool: Tool<GlobInput> = {
@@ -49,7 +69,13 @@ export const globTool: Tool<GlobInput> = {
     return `Glob(${input?.pattern ?? ''}${where})`;
   },
   ruleContent(input) {
-    return input?.path || undefined;
+    // Permission rules see the directory actually searched, so an absolute or ../ pattern cannot slip past a Read deny rule.
+    const root = searchPathArg(input?.path);
+    if (typeof input?.pattern !== 'string' || !input.pattern.trim()) return root;
+    const { base, glob } = splitPattern(input.pattern.trim(), root ?? '.');
+    const scan = picomatch.scan(glob);
+    const scope = path.join(base, scan.isGlob ? scan.base : path.dirname(glob));
+    return path.normalize(scope) === path.normalize(root ?? '.') ? root : scope;
   },
   validate(input) {
     if (!input || typeof input.pattern !== 'string' || !input.pattern.trim()) return 'pattern is required';
@@ -58,7 +84,8 @@ export const globTool: Tool<GlobInput> = {
   async call(input, ctx): Promise<ToolResult> {
     noteContext(ctx);
     const cwd = ctx.getCwd();
-    const searchRoot = input.path && input.path !== 'undefined' && input.path !== 'null' ? resolvePath(input.path, cwd) : cwd;
+    const pathArg = searchPathArg(input.path);
+    const searchRoot = pathArg ? resolvePath(pathArg, cwd) : cwd;
     const st = statOrNull(searchRoot);
     if (!st) return errorResult(`Directory does not exist: ${searchRoot}`);
     if (!st.isDirectory()) return errorResult(`Not a directory: ${searchRoot}. Pass a directory as "path".`);
