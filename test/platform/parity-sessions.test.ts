@@ -315,6 +315,16 @@ describe('parity sessions: end to end (print mode, local mock API)', () => {
 
   const store = () => createSessionStore(path.join(home, 'agent'));
 
+  it('-c restores the saved todo list even when compaction removed the TodoWrite call (integrate: one restore path)', async () => {
+    const st = store();
+    const id = st.create(cwd);
+    // a compacted transcript: no TodoWrite left in the history, but the list was saved with the session
+    st.save(id, convo('summary of earlier work'), { cwd, todos: [{ content: 'ship it', status: 'pending' }] });
+    stdout = '';
+    expect(await main(['-p', '--cwd', cwd, '-c', '/todos'])).toBe(0);
+    expect(stdout).toContain('[ ] ship it');
+  });
+
   it('a Write is checkpointed, todos persist, and -c /rewind restores the file', async () => {
     const target = path.join(cwd, 'out.txt');
     fs.writeFileSync(target, 'original');

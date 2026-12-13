@@ -308,6 +308,17 @@ describe('todos follow the session', () => {
     expect(agent.todos).toEqual([]);
   });
 
+  it('a todo list saved with the session wins over the history (integrate: one restore path)', () => {
+    const messages: any[] = [
+      { role: 'user', content: 'plan' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'TodoWrite', input: { todos: [{ content: 'old', status: 'pending' }] } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] },
+    ];
+    const saved = [{ content: 'new', status: 'in_progress' as const, activeForm: 'Doing new' }];
+    expect(makeParent('http://127.0.0.1:9', 'default', { messages, todos: saved }).todos).toEqual(saved);
+    expect(makeParent('http://127.0.0.1:9', 'default', { todos: saved }).todos).toEqual(saved);
+  });
+
   it('a subagent keeps its own todo list; the parent\'s is untouched', async () => {
     server = await startMockServer((b) => {
       if (!isChild(b)) {

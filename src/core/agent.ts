@@ -356,8 +356,9 @@ export class Agent implements AgentApi {
     this.cwd = opts.config.cwd;
     if (this.messages.length) {
       this.contextTokens = this.estimateContext();
-      this.todos = todosFromHistory(this.messages);
     }
+    // one restore path: the list saved with the session (it survives compaction), else the last TodoWrite
+    this.todos = opts.todos?.length ? [...opts.todos] : this.messages.length ? todosFromHistory(this.messages) : [];
 
     const self = this;
     this.ctx = {

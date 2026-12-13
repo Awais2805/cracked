@@ -237,8 +237,9 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
 
   let persistWarned = false;
   let agent: AgentApi;
-  const makeAgent = (id: string, messages?: Message[]): AgentApi =>
-    new Agent({
+  const makeAgent = (id: string, messages?: Message[]): AgentApi => {
+    const todos = messages?.length ? sessions.meta(id)?.todos : undefined;
+    return new Agent({
       config,
       tools: currentTools(),
       permissions,
@@ -247,6 +248,7 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
       extensions: ext,
       systemPrompt,
       ...(messages ? { messages } : {}),
+      ...(todos?.length ? { todos } : {}),
       sessionId: id,
       onPersist: (msgs) => {
         try {
@@ -262,12 +264,8 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
       setPermissionMode,
       ...(opts.maxTurns ? { maxTurns: opts.maxTurns } : {}),
     });
-  const restoreTodos = (a: AgentApi) => {
-    const saved = sessions.meta(a.sessionId)?.todos;
-    if (saved?.length) a.todos = saved;
-    return a;
   };
-  agent = restoreTodos(makeAgent(sessionId, initialMessages));
+  agent = makeAgent(sessionId, initialMessages);
 
   const reloadSystemPrompt = async () => {
     systemPrompt = await composeSystemPrompt();
@@ -386,7 +384,7 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
     const messages = id ? sessions.load(newId) : undefined;
     hookRunner = makeRunner(newId);
     enterSession(newId);
-    agent = restoreTodos(makeAgent(newId, messages));
+    agent = makeAgent(newId, messages);
     void safeHook('SessionStart', { source: id ? 'resume' : 'clear' }).then(async (r) => {
       sessionContext = r.additionalContext ?? '';
       try {
@@ -542,7 +540,7 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
           const newId = id === agent.sessionId ? id : takeSession(id);
           if (newId !== agent.sessionId) sessions.release(agent.sessionId);
           enterSession(newId);
-          agent = restoreTodos(makeAgent(newId, sessions.load(newId)));
+          agent = makeAgent(newId, sessions.load(newId));
         },
         reloadSystemPrompt,
         signal: controller.signal,

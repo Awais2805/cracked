@@ -379,6 +379,8 @@ export interface AgentOptions {
   extensions: ExtensionRegistry;
   systemPrompt: string;
   messages?: Message[];        // resumed history
+  /** the todo list saved with a resumed session; when absent it is rebuilt from the last TodoWrite in `messages` */
+  todos?: TodoItem[];
   sessionId: string;
   onPersist?(messages: Message[]): void; // called after each message is appended
   setPermissionMode?(m: PermissionMode): void;
