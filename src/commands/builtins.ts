@@ -253,7 +253,10 @@ export function builtinCommands(): SlashCommand[] {
       description: 'Show the merged settings, or get/set/unset a user setting',
       argumentHint: '[get <key> | set <key> <value> | unset <key>]',
       run: async (args, ctx) => {
-        const [sub, key, ...rest] = args.trim().split(/\s+/).filter(Boolean);
+        const m = /^(\S+)?\s*(\S+)?\s*([\s\S]*)$/.exec(args.trim())!;
+        const [sub, key] = [m[1], m[2]];
+        // The value is the rest of the line verbatim, so whitespace inside it survives.
+        const rest = m[3] ? [m[3]] : [];
         if (!sub || sub === 'list' || sub === 'show') {
           return text(
             `Merged settings (secrets redacted):\n${JSON.stringify(redactSettings(ctx.config.settings), null, 2)}\n\nChange one with /config set <key> <value> (written to ${path.join(ctx.config.stateDir, 'settings.json')}).`,
@@ -266,6 +269,7 @@ export function builtinCommands(): SlashCommand[] {
         }
         if (sub === 'set' || sub === 'unset') {
           if (!key || (sub === 'set' && !rest.length)) return text(`Usage: /config ${sub} <key>${sub === 'set' ? ' <value>' : ''}`);
+          if (key.split('.').some((p) => p === '__proto__' || p === 'constructor' || p === 'prototype')) return text(`Invalid settings key "${key}".`);
           const value = sub === 'set' ? parseSettingValue(rest.join(' ')) : undefined;
           try {
             updateSettingsFile('user', ctx.config.cwd, ctx.config.stateDir, (s) => setPath(s, key, value));
