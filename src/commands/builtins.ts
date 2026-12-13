@@ -74,7 +74,9 @@ function openInEditor(file: string): string | undefined {
   const wasRaw = Boolean(stdin.isTTY && stdin.isRaw);
   if (wasRaw) stdin.setRawMode(false);
   try {
-    const r = spawnSync(`${editor} ${JSON.stringify(file)}`, { stdio: 'inherit', shell: true });
+    // single-quote the path: JSON.stringify gives double quotes, inside which the shell still expands $(...) and backticks
+    const quoted = `'${file.replace(/'/g, `'\\''`)}'`;
+    const r = spawnSync(`${editor} ${quoted}`, { stdio: 'inherit', shell: true });
     if (r.error) return `could not start ${editor}: ${r.error.message}`;
     if (r.status !== 0) return `${editor} exited with status ${r.status}`;
     return undefined;
@@ -368,7 +370,11 @@ export function builtinCommands(): SlashCommand[] {
       name: 'review',
       description: 'Review pending changes, a branch diff, or a pull request',
       argumentHint: '[pr number | base branch]',
-      run: async (args, ctx) => ({ type: 'prompt', text: reviewPrompt(ctx.config.cwd, args), label: `/review${args.trim() ? ' ' + args.trim() : ''}` }),
+      run: async (args, ctx) => {
+        // an option-like target would reach `git diff` as an option (e.g. --output=<file> writes a file)
+        if (args.trim().startsWith('-')) return text('Usage: /review [pr number | base branch]');
+        return { type: 'prompt', text: reviewPrompt(ctx.config.cwd, args), label: `/review${args.trim() ? ' ' + args.trim() : ''}` };
+      },
     },
     {
       name: 'security-review',
