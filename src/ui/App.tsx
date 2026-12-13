@@ -996,6 +996,7 @@ export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
               showShortcuts={showShortcuts}
               onShortcutsChange={setShowShortcuts}
               onRewind={() => setOverlays((o) => [...o, { kind: 'picker', picker: 'rewind' }])}
+              onChatList={() => setOverlays((o) => [...o, { kind: 'picker', picker: 'resume' }])}
             />
           )}
           {!active && showShortcuts ? <ShortcutsPanel width={width} /> : null}

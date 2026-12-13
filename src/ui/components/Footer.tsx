@@ -101,6 +101,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ['enter', 'send (queues while running)'],
   ['ctrl+j / \\⏎', 'newline'],
   ['esc', 'interrupt · esc esc clears'],
+  ['←', 'chat list (on an empty prompt)'],
   ['shift+tab', 'cycle permission mode'],
   ['ctrl+o', 'verbose output'],
   ['ctrl+t', 'todo list'],

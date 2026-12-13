@@ -473,7 +473,7 @@ export type CommandResult =
   | { type: 'prompt'; text: string; label?: string }  // submit to the model as a user turn
   | { type: 'clear' }
   | { type: 'exit' }
-  | { type: 'picker'; picker: 'model' | 'resume' | 'effort' | 'permissions' | 'agents' | 'mcp' | 'config' | 'help' | 'skills' | 'plugins' | 'hooks' | 'rewind' }
+  | { type: 'picker'; picker: 'model' | 'resume' | 'effort' | 'permissions' | 'agents' | 'mcp' | 'config' | 'help' | 'skills' | 'plugins' | 'hooks' | 'rewind' | 'subagents' }
   | { type: 'none' };
 
 export interface CommandContext {

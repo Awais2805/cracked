@@ -53,6 +53,8 @@ export interface PromptInputProps {
   onShortcutsChange?(show: boolean): void;
   /** Esc Esc on an empty input: open the rewind picker */
   onRewind?(): void;
+  /** ← on an empty input: open the chat list (resume picker) */
+  onChatList?(): void;
 }
 
 const PASTE_RE = /\[pasted \d+ lines? #\d+\]/g;
@@ -285,6 +287,12 @@ export function PromptInput(p: PromptInputProps) {
       return true;
     }
     if (escArmed) setEscArmed(false);
+
+    // ← on an empty, idle input goes back to the chat list
+    if (k.name === 'left' && !k.meta && !k.ctrl && !buf.text && !p.running && p.onChatList) {
+      p.onChatList();
+      return true;
+    }
 
     if (k.name === 'char' && k.text) {
       if (k.meta) {

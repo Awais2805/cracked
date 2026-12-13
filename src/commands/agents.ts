@@ -113,3 +113,13 @@ export const agentsCommand: SlashCommand = {
     return text(USAGE);
   },
 };
+
+export const subagentsCommand: SlashCommand = {
+  name: 'subagents',
+  description: "Show this session's subagents (running, finished, background) and their reports",
+  argumentHint: '[list]',
+  async run(args, ctx) {
+    if (args.trim() === 'list') return text(listText(ctx));
+    return { type: 'picker', picker: 'subagents' };
+  },
+};

@@ -10,7 +10,7 @@ import { memoryFilePath } from '../prompt/system.js';
 import { promptText, userPrompts } from '../session/checkpoints.js';
 import type { SessionStoreExt } from '../session/store.js';
 import type { CommandContext, CommandResult, ContentBlock, Effort, Message, SlashCommand, Usage } from '../types.js';
-import { agentsCommand } from './agents.js';
+import { agentsCommand, subagentsCommand } from './agents.js';
 import { formatChecks, runDoctor } from './doctor.js';
 import { initPrompt, reviewPrompt, securityReviewPrompt } from './prompts.js';
 import { runtime } from './runtime.js';
@@ -317,6 +317,7 @@ export function builtinCommands(): SlashCommand[] {
       run: async () => ({ type: 'picker', picker: 'permissions' }),
     },
     agentsCommand,
+    subagentsCommand,
     { name: 'skills', description: 'List available skills', run: async () => ({ type: 'picker', picker: 'skills' }) },
     { name: 'plugins', description: 'List and toggle plugins', run: async () => ({ type: 'picker', picker: 'plugins' }) },
     {

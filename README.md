@@ -121,6 +121,7 @@ prompt, extensions and each MCP server.
 | --- | --- |
 | `Enter` | Send (while the agent is working, the message is queued) |
 | `Ctrl+J` or `\` then `Enter` | New line |
+| `←` | On an empty prompt: open the chat list to switch to another conversation (same as `/resume`) |
 | `Esc` | Interrupt the running turn; `Esc Esc` clears the input, or on an empty input opens the rewind picker |
 | `Shift+Tab` | Cycle the permission mode (default, accept edits, plan, bypass) |
 | `Ctrl+O` | Toggle verbose tool output |
@@ -153,6 +154,7 @@ prompt, extensions and each MCP server.
 | `/config [get\|set\|unset ...]` | Show the merged settings (secrets redacted) or change user settings |
 | `/permissions` (`/allowed-tools`) | View and edit permission rules |
 | `/agents [list\|create ...]` | Browse agent types; `list` also shows this session's subagents; `create` writes a new agent file (see Subagents) |
+| `/subagents [list]` | Open this session's subagents (running, finished, background) with their status and reports; `list` prints them as text |
 | `/skills`, `/plugins`, `/hooks` | Browse extensions; `/plugins` toggles plugins |
 | `/mcp [reconnect <name>]` | MCP server status, reconnect a server |
 | `/memory [edit\|add] [project\|local\|user\|auto] [note]` | List the memory files in use; `edit` opens one in `$EDITOR` (default `auto`), `add` appends a note (default `project`) |

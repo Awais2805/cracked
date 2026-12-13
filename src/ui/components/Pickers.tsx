@@ -12,7 +12,7 @@ import { TextField } from './TextField.js';
 import { formatTokens, plural, relativeTime, tildify, truncateEnd } from '../format.js';
 
 export type PickerKind =
-  | 'model' | 'resume' | 'effort' | 'permissions' | 'agents' | 'mcp' | 'config' | 'help' | 'skills' | 'plugins' | 'hooks' | 'rewind';
+  | 'model' | 'resume' | 'effort' | 'permissions' | 'agents' | 'mcp' | 'config' | 'help' | 'skills' | 'plugins' | 'hooks' | 'rewind' | 'subagents';
 
 export interface PickerProps {
   kind: PickerKind;
@@ -215,11 +215,11 @@ function PermissionsPicker({ deps, width, onClose }: PickerProps) {
   );
 }
 
-function InfoPicker({ kind, deps, width, onClose }: PickerProps) {
+function InfoPicker({ kind, deps, agent, width, onClose }: PickerProps) {
   const t = theme();
   const [msg, setMsg] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
-  const { title, items, selectable } = useMemo(() => buildInfo(kind, deps), [kind, deps, version]);
+  const { title, items, selectable } = useMemo(() => buildInfo(kind, deps, agent), [kind, deps, agent, version]);
   return (
     <SelectList
       title={title}
@@ -245,10 +245,38 @@ function InfoPicker({ kind, deps, width, onClose }: PickerProps) {
   );
 }
 
-export function buildInfo(kind: PickerKind, deps: AppDeps): { title: string; items: SelectItem[]; selectable: boolean } {
+export function buildInfo(kind: PickerKind, deps: AppDeps, agent: AgentApi = deps.agent): { title: string; items: SelectItem[]; selectable: boolean } {
   const t = theme();
   try {
     switch (kind) {
+      case 'subagents': {
+        const subs = agent.listSubagents?.() ?? [];
+        const paint = (s: string) => (s === 'running' ? t.warn : s === 'completed' ? t.ok : s === 'failed' ? t.err : t.faint);
+        if (!subs.length) {
+          return {
+            title: 'Subagents · none started in this session yet; available types:',
+            selectable: false,
+            items: deps.extensions.agents.map((a) => ({
+              value: a.name,
+              label: a.name,
+              hint: [a.source, a.readOnly ? t.warn('read-only') : ''].filter(Boolean).join(' · '),
+              detail: a.description,
+            })),
+          };
+        }
+        return {
+          title: 'Subagents in this session',
+          selectable: false,
+          items: [...subs].reverse().map((s) => ({
+            value: s.id,
+            label: `${s.agentType}: ${s.description}`,
+            hint: [paint(s.status)(s.status), s.background ? 'background' : '', relativeTime(new Date(s.endedAt ?? s.startedAt).toISOString()), s.id]
+              .filter(Boolean)
+              .join(' · '),
+            detail: s.result ? s.result.replace(/\s+/g, ' ').slice(0, 300) : undefined,
+          })),
+        };
+      }
       case 'agents':
         return {
           title: 'Agents',
