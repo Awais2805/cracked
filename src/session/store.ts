@@ -29,7 +29,8 @@ function sessionsRoot(stateDir: string): string {
 function textOf(m: Message): string {
   if (typeof m.content === 'string') return m.content;
   return m.content
-    .map((b) => (b.type === 'text' ? b.text : ''))
+    // hook context appended to the prompt is not part of what the user typed
+    .map((b) => (b.type === 'text' && !b.text.startsWith('<hook-context') ? b.text : ''))
     .filter(Boolean)
     .join(' ');
 }
@@ -159,12 +160,15 @@ export function createSessionStore(stateDir: string): SessionStoreExt {
         delete (entry.meta as Partial<SessionMeta>).path;
         known.set(id, entry);
       }
-      const { path: _ignored, ...rest } = meta ?? {};
+      // a session keeps the cwd it was created in (it decides where the file lives and which
+      // directory lists it), even when it is resumed from another directory
+      const { path: _ignored, cwd: _cwd, ...rest } = meta ?? {};
       const m = entry.meta;
       Object.assign(m, rest, { id });
       m.updatedAt = new Date().toISOString();
       m.messageCount = messages.length;
-      if (!meta?.title) m.title = titleFrom(messages) || m.title;
+      // the title is the first prompt; once set it survives compaction, which replaces that prompt
+      if (!meta?.title) m.title = m.title || titleFrom(messages);
       const record: MetaRecord = { type: 'meta', version: 1, ...m };
       const lines = [JSON.stringify(record), ...messages.map((message) => JSON.stringify({ type: 'message', message }))];
       writeFileAtomic(entry.file, lines.join('\n') + '\n', 0o600);
@@ -195,7 +199,14 @@ export function createSessionStore(stateDir: string): SessionStoreExt {
     },
 
     list(cwd?: string): SessionMeta[] {
-      const metas = cwd ? listDir(path.join(root, projectSlug(path.resolve(cwd)))) : projectDirs().flatMap(listDir);
+      let metas: SessionMeta[];
+      if (cwd) {
+        // different directories can share a slug ("/a/b-c" and "/a-b/c"), so check the recorded cwd
+        const abs = path.resolve(cwd);
+        metas = listDir(path.join(root, projectSlug(abs))).filter((m) => !m.cwd || path.resolve(m.cwd) === abs);
+      } else {
+        metas = projectDirs().flatMap(listDir);
+      }
       return metas.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
     },
 
