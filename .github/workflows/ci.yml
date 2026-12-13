@@ -1,0 +1,32 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      # after the build so test/e2e runs against dist instead of skipping.
+      # vitest 5 itself needs Node >= 22.12, so the suite runs on 22 only; on 20 the
+      # smoke run below still proves the shipped bundle works.
+      - run: npm test
+        if: matrix.node != 20
+      # npm pack -> install into a temp prefix -> run the binary against a localhost mock API
+      - run: npm run smoke

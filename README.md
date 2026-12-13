@@ -6,11 +6,26 @@ done, asking before anything risky.
 
 ## Install
 
-Requirements: Node.js 20 or newer, git (recommended).
+Requirements: Node.js 20 or newer to run cracked, git (recommended). Building from source and
+running the tests need Node.js 22.12 or newer.
+
+cracked ships as one bundled file (`dist/cracked.mjs`) with no runtime dependencies. To install it
+as a global command from a checkout:
 
 ```sh
-npm install
-npm run build              # bundles src/ into dist/cracked.mjs
+npm ci                     # build tools only; nothing here is needed at runtime
+npm pack                   # builds dist/cracked.mjs and writes cracked-<version>.tgz
+npm install -g ./cracked-*.tgz
+```
+
+`npm install -g` here works offline. Use `--prefix <dir>` to install somewhere other than npm's
+global prefix (the command then lands in `<dir>/bin`).
+
+To run straight from the checkout instead, build once and link the launcher onto your PATH (it
+follows symlinks to find `dist/`):
+
+```sh
+npm ci && npm run build    # bundles src/ into dist/cracked.mjs
 ln -s "$PWD/bin/cracked" ~/.local/bin/cracked   # or anywhere on your PATH
 ```
 
@@ -25,7 +40,10 @@ printf '%s' 'YOUR_KEY' > ~/.config/cracked/key && chmod 600 ~/.config/cracked/ke
 `cracked doctor`.
 
 For development, `npm run dev -- [args]` runs the TypeScript sources directly, `npm test` runs the
-test suite and `npm run typecheck` runs the type checker.
+test suite (the end-to-end tests in `test/e2e` run `dist/` and are skipped until you build) and
+`npm run typecheck` runs the type checker. `npm run smoke` packs the package, installs it into a
+temporary prefix and runs the installed command against a local mock API
+(`node scripts/mock-api.mjs [port]` starts that mock on its own; its key is `test-key`).
 
 ## Usage
 
