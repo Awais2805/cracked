@@ -14,12 +14,13 @@ import type {
   PermissionDecision,
   PermissionMode,
   PermissionRequest,
+  SessionStore,
   TodoItem,
 } from '../types.js';
 import { setTheme, theme, G } from './theme.js';
 import { KeyRouter } from './keys.js';
 import { KeyRouterContext, useKeyHandler, useRawInput, useTerminalSize } from './hooks.js';
-import { newId, messagesToItems, type HeaderInfo, type Item } from './items.js';
+import { newId, resumeItems, type HeaderInfo, type Item } from './items.js';
 import { splitStable, renderMarkdown } from './markdown.js';
 import * as ed from './editor.js';
 import { ItemView, ToolRow, type ViewOpts } from './components/ItemView.js';
@@ -104,6 +105,17 @@ function textOf(m: Message, type: 'text' | 'thinking'): string {
     .join('\n\n');
 }
 
+/** A session's title for notices, falling back to its id. */
+function sessionName(deps: AppDeps, id: string): string {
+  try {
+    const meta = deps.sessions.list(deps.config.cwd).find((s) => s.id === id);
+    if (meta?.title) return '"' + meta.title.slice(0, 60) + '"';
+  } catch {
+    /* fall back to the id */
+  }
+  return id;
+}
+
 export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
   const t = theme();
   const { exit } = useApp();
@@ -113,9 +125,12 @@ export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
   const agentRef = useRef<AgentApi>(deps.agent);
   ctl.sessionId = deps.agent.sessionId;
   const [mode, setModeState] = useState<PermissionMode>(() => deps.permissions.mode ?? deps.config.permissionMode ?? 'default');
-  const [staticItems, setStaticItems] = useState<Item[]>(() => [
-    { kind: 'header', id: newId('h'), info: buildHeader(deps, deps.agent, deps.permissions.mode ?? 'default') },
-  ]);
+  const [staticItems, setStaticItems] = useState<Item[]>(() => {
+    const header: Item = { kind: 'header', id: newId('h'), info: buildHeader(deps, deps.agent, deps.permissions.mode ?? 'default') };
+    // started with -c / -r <id>: show the conversation being continued, as /resume does
+    const msgs = deps.agent.messages ?? [];
+    return msgs.length ? [header, ...resumeItems(msgs, sessionName(deps, deps.agent.sessionId))] : [header];
+  });
   const [staticKey, setStaticKey] = useState(0);
   const [live, setLive] = useState<LiveState>(EMPTY_LIVE);
   const [running, setRunning] = useState(false);
@@ -626,23 +641,7 @@ export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
     (id: string) => {
       try {
         const agent = deps.switchSession(id);
-        let items = messagesToItems(agent.messages ?? []);
-        const dropped = items.length > 300 ? items.length - 300 : 0;
-        if (dropped) items = items.slice(-300);
-        const meta = (() => {
-          try {
-            return deps.sessions.list(deps.config.cwd).find((s) => s.id === id);
-          } catch {
-            return undefined;
-          }
-        })();
-        const note: Item = {
-          kind: 'notice',
-          id: newId(),
-          level: 'info',
-          text: `resumed ${meta?.title ? '"' + meta.title.slice(0, 60) + '"' : id}` + (dropped ? ` · ${dropped} earlier items not shown` : ''),
-        };
-        resetForNewAgent(agent, [note, ...items]);
+        resetForNewAgent(agent, resumeItems(agent.messages ?? [], sessionName(deps, id)));
         setTimeout(syncFromAgent, 0);
       } catch (e) {
         pushStatic({ kind: 'notice', id: newId(), level: 'error', text: `could not resume: ${(e as Error).message}` });
@@ -1067,13 +1066,24 @@ export async function startInteractive(deps: AppDeps): Promise<void> {
       /* ignore */
     }
   }
+  process.stdout.write(byeLine(ctl.sessionId, ctl.costUsd ?? deps.agent.totalCostUsd, deps.sessions, deps.config.cwd) + '\n');
+}
+
+/** The goodbye line; it offers a resume command only for a session that was saved. */
+export function byeLine(sid: string | undefined, cost: number | undefined, sessions: Pick<SessionStore, 'list'>, cwd: string): string {
   const t = theme();
-  const cost = ctl.costUsd ?? deps.agent.totalCostUsd;
-  const sid = ctl.sessionId;
   const parts = [t.accent(G.mark) + ' ' + t.muted('bye')];
-  if (sid) parts.push(t.faint(`resume with: cracked -r ${sid}`));
+  // a session nobody wrote to was never saved, so `cracked -r <id>` would not find it
+  const saved = (() => {
+    try {
+      return !!sid && sessions.list(cwd).some((s) => s.id === sid);
+    } catch {
+      return false;
+    }
+  })();
+  if (saved) parts.push(t.faint(`resume with: cracked -r ${sid}`));
   if (cost) parts.push(t.faint(formatCost(cost)));
-  process.stdout.write(parts.join(t.faint(' · ')) + '\n');
+  return parts.join(t.faint(' · '));
 }
 
 export default startInteractive;

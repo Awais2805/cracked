@@ -144,7 +144,11 @@ export function PermissionDialog({ req, width, onDone }: PermissionDialogProps) 
   const optionLines = options.map((o, i) => {
     const active = i === sel && !feedback;
     const num = `${i + 1}.`;
-    return (active ? t.accent(G.pointer + ' ' + num + ' ') + t.accent.bold(o.label) : '  ' + t.faint(num + ' ') + t.text(o.label));
+    // long labels wrap under the label, not under the pointer
+    const head = active ? t.accent(G.pointer + ' ' + num + ' ') : '  ' + t.faint(num + ' ');
+    const indent = ' '.repeat(num.length + 3);
+    const label = wrap(o.label, Math.max(8, inner - indent.length)).map((l) => (active ? t.accent.bold(l) : t.text(l)));
+    return head + label.join('\n' + indent);
   });
 
   const fbText = feedback ? feedback.text.slice(0, feedback.cursor) + '█' + feedback.text.slice(feedback.cursor) : '';

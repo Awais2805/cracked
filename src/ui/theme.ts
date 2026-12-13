@@ -100,7 +100,7 @@ export function makeTheme(name: ThemeName = 'dark'): Theme {
 
 /** Glyphs used across the UI (kept in one place so the look stays coherent). */
 export const G = {
-  mark: '⚡',
+  mark: 'ϟ',
   user: '›',
   assistant: '◆',
   ok: '✓',
@@ -112,7 +112,7 @@ export const G = {
   retry: '↻',
   queued: '⋯',
   todoPending: '☐',
-  todoActive: '◼',
+  todoActive: '■',
   todoDone: '☒',
   pointer: '▸',
   check: '✓',

@@ -3,7 +3,7 @@ import type { AppDeps, AgentApi, Effort } from '../../types.js';
 import { theme } from '../theme.js';
 import { SelectList, type SelectItem } from './SelectList.js';
 import { TextField } from './TextField.js';
-import { formatTokens, relativeTime, truncateEnd } from '../format.js';
+import { formatTokens, plural, relativeTime, truncateEnd } from '../format.js';
 
 export type PickerKind =
   | 'model' | 'resume' | 'effort' | 'permissions' | 'agents' | 'mcp' | 'config' | 'help' | 'skills' | 'plugins' | 'hooks';
@@ -98,7 +98,7 @@ function ResumePicker({ deps, agent, width, onClose, onResume }: PickerProps) {
           value: s.id,
           label: truncateEnd((s.title || '(untitled)').replace(/\s+/g, ' '), 60),
           hint: relativeTime(s.updatedAt),
-          detail: `${s.messageCount} msgs`,
+          detail: plural(s.messageCount, 'message'),
           current: s.id === agent.sessionId,
         }));
     } catch {

@@ -27,7 +27,7 @@ export function modeHint(mode: PermissionMode): string | null {
     case 'plan':
       return t.violet('◇ plan mode on') + t.faint(' (shift+tab to cycle)');
     case 'bypassPermissions':
-      return t.err('‼ bypass permissions on') + t.faint(' (shift+tab to cycle)');
+      return t.err('!! bypass permissions on') + t.faint(' (shift+tab to cycle)');
     default:
       return null;
   }

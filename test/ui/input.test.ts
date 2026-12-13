@@ -58,6 +58,12 @@ describe('KeyParser', () => {
     expect(p().feed('a\nb\nc')[0]!.name).toBe('paste');
     expect(p().feed('abcd\r').map((x) => x.name)).toEqual(['char', 'return']);
   });
+  it('treats a long line followed by one enter as typing, so it is sent', () => {
+    // keystrokes coalesce into one chunk when typed fast, over ssh, or from tmux send-keys
+    const line = 'please run the tests and tell me which ones fail, with the error messages';
+    expect(p().feed(line + '\r')).toEqual([{ name: 'char', text: line }, { name: 'return' }]);
+    expect(p().feed('x'.repeat(70) + '\ny\r')[0]!.name).toBe('paste');
+  });
 });
 
 describe('prompt helpers', () => {
