@@ -588,9 +588,11 @@ export class Agent implements AgentApi {
         const b = fin ?? live.get(i)!;
         if (b.type === 'text' && b.text.trim()) out.push({ type: 'text', text: b.text });
         else if (b.type === 'tool_use' && fin) out.push(b);
+        else if (b.type === 'thinking' && fin && b.thinking.trim() && b.signature) out.push({ type: 'thinking', thinking: b.thinking, signature: b.signature });
         // partial thinking and unfinished tool calls are dropped
       }
-      return out;
+      // a turn of thinking alone is not a valid assistant message
+      return out.some((b) => b.type !== 'thinking') ? out : [];
     };
     try {
       while (true) {
@@ -759,11 +761,13 @@ export class Agent implements AgentApi {
   }
 
   /** Context handed to one tool call: shares all agent state, with progress routed to this call. */
-  private callContext(id: string, emit: Emit): ToolContext {
+  private callContext(id: string, emit: Emit, signal: AbortSignal): ToolContext {
     const onProgress = (text: string) => {
       if (typeof text === 'string' && text) emit({ type: 'tool_progress', id, text });
     };
     const ctx: ToolContext = Object.create(this.ctx);
+    // pin this turn's signal: a tool still running after an interrupt must not see the next turn's signal
+    Object.defineProperty(ctx, 'signal', { value: signal, enumerable: true });
     ctx.onProgress = onProgress;
     ctx.runSubagent = (o: SubagentRunOptions) => this.runSubagent(o, onProgress);
     return ctx;
@@ -784,7 +788,7 @@ export class Agent implements AgentApi {
     const schemaErr = validateAgainstSchema(input, tool.inputSchema);
     if (schemaErr) return { content: `Error: ${schemaErr}`, isError: true };
 
-    const ctx = this.callContext(block.id, emit);
+    const ctx = this.callContext(block.id, emit, signal);
     const vErr = await raceAbort(Promise.resolve(tool.validate ? tool.validate(input, ctx) : undefined), signal);
     if (vErr) return { content: `Error: ${vErr}`, isError: true };
 
