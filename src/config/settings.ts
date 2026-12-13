@@ -43,7 +43,7 @@ function isPlainObject(v: unknown): v is Record<string, any> {
 }
 
 /** Keys that would reach an object's prototype instead of an own property. */
-function isUnsafeKey(k: string): boolean {
+export function isUnsafeKey(k: string): boolean {
   return k === '__proto__' || k === 'constructor' || k === 'prototype';
 }
 
@@ -228,7 +228,7 @@ export function updateSettingsFile(
   stateDir: string,
   mutate: (s: Settings) => void,
 ): void {
-  let file = settingsFilePath(scope, cwd, stateDir);
+  const file = settingsFilePath(scope, cwd, stateDir);
   if (path.resolve(file) === path.resolve(legacySettingsPath(stateDir))) {
     // e.g. project scope while the cwd is the home directory: never write the shared legacy file
     throw new Error(`refusing to write ${file}: it is the shared legacy settings file (use the user scope instead)`);
@@ -237,16 +237,8 @@ export function updateSettingsFile(
   if (r.error) throw new Error(`cannot update ${file}: ${r.error}`);
   const current: Settings = r.settings ? structuredClone(r.settings) : {};
   mutate(current);
-  // Write through a symlink (e.g. a dotfiles repo) rather than replacing it, and keep the file's
-  // permission bits (a local settings file holding tokens may be 0600).
-  let mode: number | undefined;
-  try {
-    file = fs.realpathSync(file);
-    mode = fs.statSync(file).mode & 0o777;
-  } catch {
-    /* new file, or a dangling link: write the path as given */
-  }
-  writeFileAtomic(file, JSON.stringify(current, null, 2) + '\n', mode);
+  // writeFileAtomic writes through a symlink (e.g. a dotfiles repo) and keeps the file's mode.
+  writeFileAtomic(file, JSON.stringify(current, null, 2) + '\n');
 }
 
 /** Get a dotted key ("permissions.defaultMode") from an object. */
