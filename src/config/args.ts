@@ -87,6 +87,13 @@ const BOOL_FLAGS: Record<string, 'print' | 'continue' | 'help' | 'version' | 've
   '--dangerously-skip-permissions': 'skip',
 };
 
+/** True when `arg` is one of our own options, so it must not be consumed as another flag's value. */
+function isKnownOption(arg: string): boolean {
+  if (arg === '--' || arg === '-r' || arg === '--resume' || arg.startsWith('--resume=')) return true;
+  if (VALUE_FLAGS[arg] || BOOL_FLAGS[arg]) return true;
+  return arg.startsWith('--') && arg.includes('=') && Boolean(VALUE_FLAGS[arg.slice(0, arg.indexOf('='))]);
+}
+
 const SESSION_ID_RE = /^[0-9a-f][0-9a-f-]{3,}$/i;
 
 /** Hand-written argv parser (argv excludes `node` and the script). */
@@ -99,6 +106,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     result.subcommand = { name: argv[0] as Subcommand, args: argv.slice(1) };
     // flags that matter for subcommands too
     for (const a of argv.slice(1)) {
+      if (a === '--') break; // everything after `--` belongs to the subcommand (e.g. an MCP server's argv)
       if (a === '-h' || a === '--help') result.help = true;
     }
     return result;
@@ -215,7 +223,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     const valueFlag = VALUE_FLAGS[arg];
     if (valueFlag) {
       const value = argv[i + 1];
-      if (value === undefined) {
+      if (value === undefined || isKnownOption(value)) {
         result.errors.push(`${arg} needs a value`);
       } else {
         applyValue(valueFlag, value, arg);
@@ -239,7 +247,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
       }
     }
 
-    if (arg.startsWith('-') && arg !== '-') {
+    // a dash-leading word is an option, but "- fix the bug" (contains whitespace) is prompt text
+    if (arg.startsWith('-') && arg !== '-' && !/\s/.test(arg)) {
       result.errors.push(`unknown option: ${arg}`);
       continue;
     }
