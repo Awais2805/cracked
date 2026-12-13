@@ -49,6 +49,9 @@ export const globTool: Tool<GlobInput> = {
     return `Glob(${input?.pattern ?? ''}${where})`;
   },
   ruleContent(input) {
+    // An absolute pattern ignores "path" and searches from its own static prefix, so judge that directory.
+    const pattern = typeof input?.pattern === 'string' ? input.pattern.trim() : '';
+    if (pattern && path.isAbsolute(expandHome(pattern))) return splitPattern(pattern, '/').base;
     return input?.path || undefined;
   },
   validate(input) {

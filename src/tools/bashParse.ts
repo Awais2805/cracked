@@ -227,9 +227,21 @@ function isReadOnlySegment(seg: CommandSegment): boolean {
   if (cmd === 'sort') return !args.some((a) => a === '-o' || a.startsWith('--output') || /^-[a-zA-Z]*o/.test(a));
   if (cmd === 'git') return isReadOnlyGit(args);
   if (cmd === 'command') return args[0] === '-v' || args[0] === '-V';
+  if (cmd === 'uniq') return uniqPositionals(args) <= 1; // a second operand is an output file
   if (cmd === 'tail') return !args.some((a) => a === '-f' || a === '-F' || a.startsWith('--follow'));
   if (SIMPLE_READONLY.has(cmd)) return true;
   return false;
+}
+
+function uniqPositionals(args: string[]): number {
+  let n = 0;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === '--') return n + args.length - i - 1;
+    if (a === '-f' || a === '-s' || a === '-w' || a === '--skip-fields' || a === '--skip-chars' || a === '--check-chars') i++;
+    else if (a === '-' || !a.startsWith('-')) n++;
+  }
+  return n;
 }
 
 function isReadOnlyGit(args: string[]): boolean {

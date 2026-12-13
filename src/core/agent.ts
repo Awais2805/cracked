@@ -760,16 +760,14 @@ export class Agent implements AgentApi {
     }
 
     // permissions
+    // Deny rules and plan mode always apply: a hook's "allow" or "ask" only replaces a non-deny decision.
     let decision: 'allow' | 'deny' | 'ask';
-    if (pre.permissionDecision === 'allow') decision = 'allow';
-    else if (pre.permissionDecision === 'ask') decision = 'ask';
-    else {
-      try {
-        decision = this.opts.permissions.check(tool, input, ctx);
-      } catch (e) {
-        return { content: `Error: the permission check failed: ${errMsg(e)}`, isError: true };
-      }
+    try {
+      decision = this.opts.permissions.check(tool, input, ctx);
+    } catch (e) {
+      return { content: `Error: the permission check failed: ${errMsg(e)}`, isError: true };
     }
+    if (decision !== 'deny' && (pre.permissionDecision === 'allow' || pre.permissionDecision === 'ask')) decision = pre.permissionDecision;
     if (decision === 'deny') {
       const plan = this.opts.permissions.mode === 'plan';
       return {
