@@ -197,6 +197,8 @@ export interface ToolContext {
   /** whether this tool context belongs to a subagent */
   isSubagent?: boolean;
   agentId?: string;
+  /** (optional) report of a subagent by id; waits for a running one when `block` is set (TaskOutput tool) */
+  subagentOutput?(id: string, opts: { block: boolean; timeoutMs?: number; signal?: AbortSignal }): Promise<SubagentInfo | undefined>;
 }
 
 export interface Tool<I = any> {
@@ -275,6 +277,14 @@ export interface AgentDef {
   systemPrompt: string;
   source: 'builtin' | 'user' | 'project' | 'plugin';
   plugin?: string;
+  /** (optional) tools removed from the agent's set, applied after `tools` */
+  disallowedTools?: string[];
+  /** (optional) the agent may only run read-only tool calls, enforced by core whatever the permission mode */
+  readOnly?: boolean;
+  /** (optional) display colour from the agent file's frontmatter */
+  color?: string;
+  /** (optional) absolute path of the agent's markdown file */
+  path?: string;
 }
 
 export interface CommandDef {
@@ -321,6 +331,25 @@ export interface SubagentRunOptions {
   model?: string;
   signal: AbortSignal;
   onEvent?: (e: AgentEvent) => void;
+  /** (optional) start the subagent and return its id at once; fetch the report later with subagentOutput */
+  background?: boolean;
+  /** (optional) id of an earlier subagent to continue with its own history; `prompt` is the next message */
+  resume?: string;
+  /** (optional) told the subagent's id as soon as it is known */
+  onStart?: (id: string) => void;
+}
+
+/** (optional) state of a subagent started in this session. */
+export interface SubagentInfo {
+  id: string;
+  agentType: string;
+  description: string;
+  status: 'running' | 'completed' | 'failed' | 'interrupted';
+  background: boolean;
+  startedAt: number;
+  endedAt?: number;
+  /** final report of the last run, once it has finished */
+  result?: string;
 }
 
 // ───────────────────────────── Agent loop (src/core) ─────────────────────────────
@@ -378,6 +407,8 @@ export interface AgentApi {
   setSystemPrompt(p: string): void;
   /** replace the tool list (e.g. after MCP servers connect) */
   setTools(tools: Tool[]): void;
+  /** (optional) subagents started in this session, oldest first */
+  listSubagents?(): SubagentInfo[];
 }
 
 // ───────────────────────────── Sessions (src/session) ─────────────────────────────

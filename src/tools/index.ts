@@ -13,6 +13,7 @@ import { notebookEditTool } from './notebookEdit.js';
 import { readTool } from './read.js';
 import { createSkillTool } from './skill.js';
 import { createTaskTool } from './task.js';
+import { taskOutputTool } from './taskOutput.js';
 import { todoWriteTool } from './todoWrite.js';
 import { webFetchTool } from './webFetch.js';
 import { webSearchTool } from './webSearch.js';
@@ -27,7 +28,7 @@ export { clearWebFetchCache } from './webFetch.js';
 
 /** Names of the builtin tools, in the order builtinTools() returns them. */
 export const BUILTIN_TOOL_NAMES = [
-  'Task', 'Bash', 'BashOutput', 'KillShell', 'Glob', 'Grep', 'LS', 'Read', 'Edit', 'MultiEdit', 'Write',
+  'Task', 'TaskOutput', 'Bash', 'BashOutput', 'KillShell', 'Glob', 'Grep', 'LS', 'Read', 'Edit', 'MultiEdit', 'Write',
   'NotebookEdit', 'WebFetch', 'WebSearch', 'TodoWrite', 'Skill', 'ExitPlanMode',
 ] as const;
 
@@ -40,6 +41,7 @@ export function builtinTools(opts?: { extensions?: ExtensionRegistry }): Tool[] 
   if (opts?.extensions) setCatalogsFromExtensions(opts.extensions);
   return [
     createTaskTool(),
+    taskOutputTool,
     bashTool,
     bashOutputTool,
     killShellTool,

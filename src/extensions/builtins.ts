@@ -52,6 +52,7 @@ export function builtinAgents(): AgentDef[] {
       description:
         'Fast read-only search agent. Use it to locate files, symbols and patterns across a codebase or to answer "where/how is X done" questions. Say how thorough it should be (quick, medium, or very thorough).',
       tools: [...READ_ONLY_TOOLS],
+      readOnly: true,
       systemPrompt: EXPLORE_PROMPT,
       source: 'builtin',
     },
@@ -60,6 +61,7 @@ export function builtinAgents(): AgentDef[] {
       description:
         'Read-only architect agent. Use it to design an implementation approach: it investigates the code and returns a step-by-step plan, trade-offs, and the critical files.',
       tools: [...READ_ONLY_TOOLS],
+      readOnly: true,
       systemPrompt: PLAN_PROMPT,
       source: 'builtin',
     },

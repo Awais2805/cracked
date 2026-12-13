@@ -178,13 +178,22 @@ function loadAgents(dir: string, scope: Scope, warnings: string[]): AgentDef[] {
       continue;
     }
     const tools = list(parsed.data.tools);
+    const disallowed = list(parsed.data.disallowedTools ?? parsed.data['disallowed-tools']);
     const model = str(parsed.data.model);
+    const color = str(parsed.data.color);
+    // only a restriction is honoured: an agent file cannot raise its own permissions
+    const mode = str(parsed.data.permissionMode);
+    const readOnly = parsed.data.readOnly === true || parsed.data['read-only'] === true || mode === 'plan';
     out.push({
       name: qualify(scope, name),
       description: str(parsed.data.description) ?? firstLine(body),
       systemPrompt: body,
       source: scope.origin,
+      path: file,
       ...(tools && !(tools.length === 1 && tools[0] === '*') ? { tools } : {}),
+      ...(disallowed ? { disallowedTools: disallowed } : {}),
+      ...(readOnly ? { readOnly: true } : {}),
+      ...(color ? { color } : {}),
       ...(model ? { model } : {}),
       ...(scope.plugin ? { plugin: scope.plugin.name } : {}),
     });
@@ -282,6 +291,10 @@ async function loadAll(config: Config, warnings: string[]) {
 
   const user: Scope = { origin: 'user' };
   skills.push(loadSkills(path.join(config.stateDir, 'skills'), user, warnings));
+  // ~/.cracked/agents first, so ~/.cracked/agent/agents wins on a name clash
+  if (realOr(path.join(config.homeDir, 'agents')) !== realOr(path.join(config.stateDir, 'agents'))) {
+    agents.push(loadAgents(path.join(config.homeDir, 'agents'), user, warnings));
+  }
   agents.push(loadAgents(path.join(config.stateDir, 'agents'), user, warnings));
   commands.push(loadCommands(path.join(config.stateDir, 'commands'), user, warnings));
   styles.push(loadOutputStyles(path.join(config.stateDir, 'output-styles'), 'user', warnings));

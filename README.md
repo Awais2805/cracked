@@ -115,14 +115,15 @@ Keys may be dotted (`permissions.defaultMode`). Values are parsed as JSON when t
 | `/status` | Version, model, API host, permission mode, settings files, MCP, extension counts |
 | `/config [get\|set\|unset ...]` | Show the merged settings (secrets redacted) or change user settings |
 | `/permissions` (`/allowed-tools`) | View and edit permission rules |
-| `/agents`, `/skills`, `/plugins`, `/hooks` | Browse extensions; `/plugins` toggles plugins |
+| `/agents [list\|create ...]` | Browse agent types; `list` also shows this session's subagents; `create` writes a new agent file (see Subagents) |
+| `/skills`, `/plugins`, `/hooks` | Browse extensions; `/plugins` toggles plugins |
 | `/mcp [reconnect <name>]` | MCP server status, reconnect a server |
 | `/memory [edit]` | Instruction and memory files in use; `edit` opens the memory file in `$EDITOR` |
 | `/init` | Analyse the repository and write or update `CRACKED.md` |
 | `/review [pr\|branch]` | Code review of pending changes, a branch diff, or a pull request (via `gh`) |
 | `/security-review` | Security review of the pending changes |
 | `/output-style [name]` | Choose an output style (saved in user settings) |
-| `/todos` | The current todo list |
+| `/todos` | The current todo list (restored when a conversation is resumed) |
 | `/export [file]` | Save the conversation as markdown |
 | `/add-dir <path>` | Let the tools work in another directory for this session |
 | `/bashes [kill <id>]` | Background shells started by the agent |
@@ -237,29 +238,74 @@ description and loads the body with the Skill tool when it fits the task.
 ---
 name: release-notes
 description: Draft release notes from merged changes. Use when asked for a changelog or release notes.
-allowed-tools: Bash(git log:*), Read
 ---
 Steps to follow...
 ```
 
+Loading is progressive: only `name` and `description` are in the system prompt, and the body (with
+the skill's directory, so it can point at scripts and reference files beside it) enters the
+conversation only when the Skill tool loads it. Skills do not grant permissions; use permission rules.
+
 ### Subagents
 
-Built in: `general-purpose` (all tools), `Explore` (fast read-only search) and `Plan` (read-only
-architect that returns a step-by-step plan). Add your own as markdown files in
-`~/.cracked/agent/agents/`, `<project>/.cracked/agents/` or a plugin's `agents/`:
+The model delegates work with the Task tool. A subagent starts with a fresh context (its own system
+prompt, the task prompt, no memory of the conversation), works with its own tools, and returns one
+final report to the caller. Several Task calls in one reply run in parallel.
+
+Built in: `general-purpose` (every tool), `Explore` (fast read-only search) and `Plan` (read-only
+architect that returns a step-by-step plan). Add your own as markdown files in `~/.cracked/agents/`,
+`~/.cracked/agent/agents/` (wins over the first on a name clash), `<project>/.cracked/agents/` (wins
+over both) or a plugin's `agents/`, or run `/agents create`:
 
 ```markdown
 ---
 name: test-writer
 description: Writes focused unit tests for a given module.
 tools: Read, Grep, Glob, Edit, Write, Bash
+disallowedTools: WebFetch
 model: flash
+color: green
 ---
 You write unit tests...
 ```
 
-`tools` may be a comma list or a YAML list (omit it for all tools); `model` is an alias, an id or
-`inherit`.
+| Field | Meaning |
+| --- | --- |
+| `name` | Agent type (defaults to the file name) |
+| `description` | When to use it; the model sees it in the Task tool |
+| `tools` | Comma list or YAML list of tools (omit for all); `Bash(git:*)` counts as `Bash` |
+| `disallowedTools` | Tools to remove from the set |
+| `model` | Alias, id, or `inherit` (the default: the caller's model) |
+| `color` | Display colour |
+| `permissionMode: plan` | Makes the agent read-only. Other modes are ignored: an agent file cannot raise its permissions |
+
+```sh
+/agents create test-writer --tools "Read, Write, Bash" --model flash --color green Writes unit tests
+/agents create scout --user --read-only Looks around without changing anything
+/agents list
+```
+
+`create` writes `<project>/.cracked/agents/<name>.md` (or `~/.cracked/agent/agents/` with `--user`)
+with a starter prompt to edit.
+
+What a Task call can do:
+
+- `model` overrides the agent's model for one run.
+- `run_in_background: true` returns the agent id at once. The parent keeps working, is told when the
+  subagent finishes (in its next request), and reads the report with the TaskOutput tool (waits by
+  default; `block: false` only checks the status). Background subagents end when cracked exits.
+- Every report ends with `agent_id: agent-N`. A later Task call with `resume: "agent-N"` continues
+  that subagent with its own earlier context.
+
+Rules the code enforces, whatever the prompt says:
+
+- Subagents get no Task, TaskOutput or ExitPlanMode tool, so they cannot start subagents or leave
+  plan mode, and they cannot change the session's permission mode. They follow the session's mode and
+  rules, and their permission prompts go to you.
+- `Explore`, `Plan` and agents with `permissionMode: plan` are read-only: any call that is not
+  read-only (for example a Bash command that writes a file) is blocked before hooks and permission
+  modes are consulted, so it stays blocked in `bypassPermissions` mode too.
+- Each subagent has its own todo list. Its token usage and cost are added to the session's `/cost`.
 
 ### Custom commands
 
