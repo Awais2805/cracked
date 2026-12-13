@@ -124,8 +124,8 @@ export function missingKeyMessage(): string {
   ].join('\n');
 }
 
-function readMcpConfigFile(file: string): Record<string, McpServerConfig> {
-  const abs = path.resolve(expandHome(file));
+function readMcpConfigFile(file: string, cwd: string): Record<string, McpServerConfig> {
+  const abs = path.resolve(cwd, expandHome(file));
   let parsed: any;
   try {
     parsed = JSON.parse(fs.readFileSync(abs, 'utf8'));
@@ -139,9 +139,9 @@ function readMcpConfigFile(file: string): Record<string, McpServerConfig> {
   return servers as Record<string, McpServerConfig>;
 }
 
-function readTextFile(file: string, flag: string): string {
+function readTextFile(file: string, flag: string, cwd: string): string {
   try {
-    return fs.readFileSync(path.resolve(expandHome(file)), 'utf8');
+    return fs.readFileSync(path.resolve(cwd, expandHome(file)), 'utf8');
   } catch (err: any) {
     throw new ConfigError(`${flag} ${file}: ${err?.code === 'ENOENT' ? 'file not found' : (err?.message ?? err)}`);
   }
@@ -172,7 +172,7 @@ export async function loadConfig(opts: CliOptions): Promise<Config> {
   }
   if (opts.mcpConfig?.length) {
     const servers: Record<string, McpServerConfig> = {};
-    for (const f of opts.mcpConfig) Object.assign(servers, readMcpConfigFile(f));
+    for (const f of opts.mcpConfig) Object.assign(servers, readMcpConfigFile(f, cwd));
     cliLayer.mcpServers = servers;
   }
   if (Object.keys(cliLayer).length) settings = mergeSettings(settings, cliLayer);
@@ -193,10 +193,10 @@ export async function loadConfig(opts: CliOptions): Promise<Config> {
   const systemPromptFile = opts.systemPromptFile
     ? path.resolve(cwd, expandHome(opts.systemPromptFile))
     : path.join(homeDir, 'CRACKED.md');
-  if (opts.systemPromptFile) readTextFile(opts.systemPromptFile, '--system-prompt-file'); // fail early if missing
+  if (opts.systemPromptFile) readTextFile(opts.systemPromptFile, '--system-prompt-file', cwd); // fail early if missing
 
   const appendParts: string[] = [];
-  if (opts.appendSystemPromptFile) appendParts.push(readTextFile(opts.appendSystemPromptFile, '--append-system-prompt-file').trim());
+  if (opts.appendSystemPromptFile) appendParts.push(readTextFile(opts.appendSystemPromptFile, '--append-system-prompt-file', cwd).trim());
   if (opts.appendSystemPrompt) appendParts.push(opts.appendSystemPrompt.trim());
   const appendSystemPrompt = appendParts.filter(Boolean).join('\n\n') || undefined;
 
