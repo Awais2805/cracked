@@ -56,13 +56,10 @@ export function substituteArguments(body: string, args: string): string {
   const trimmed = args.trim();
   const positional = splitArgs(trimmed);
   let used = false;
-  let out = body.replace(/\$ARGUMENTS\b/g, () => {
+  // one pass, so placeholders inside the inserted arguments are left as typed
+  let out = body.replace(/\$ARGUMENTS\b|\$([1-9])(?![0-9])/g, (_m, d: string | undefined) => {
     used = true;
-    return trimmed;
-  });
-  out = out.replace(/\$([1-9])(?![0-9])/g, (_m, d: string) => {
-    used = true;
-    return positional[Number(d) - 1] ?? '';
+    return d === undefined ? trimmed : (positional[Number(d) - 1] ?? '');
   });
   if (!used && trimmed) out = `${out.trimEnd()}\n\nARGUMENTS: ${trimmed}`;
   return out;
@@ -76,7 +73,7 @@ function fenceFor(content: string): string {
 
 function runShell(cmd: string, cwd: string): Promise<string> {
   return new Promise((resolve) => {
-    execFile(
+    const child = execFile(
       'sh',
       ['-c', cmd],
       { cwd, timeout: SHELL_TIMEOUT_MS, maxBuffer: 10 * 1024 * 1024, encoding: 'utf8', env: process.env },
@@ -92,6 +89,8 @@ function runShell(cmd: string, cwd: string): Promise<string> {
         resolve(out);
       },
     );
+    // no input: a command that reads stdin gets EOF instead of waiting for the timeout
+    child.stdin?.end();
   });
 }
 
