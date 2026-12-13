@@ -34,6 +34,27 @@ const DESCRIPTION = `Read a file from the local filesystem.
 - You must Read a file before you Edit or overwrite it. Reading several files that you expect to need in one turn, as parallel calls, is encouraged.
 - Screenshots or other files the user mentions by path can be viewed with this tool.`;
 
+/** Identify an image from its magic bytes; the extension alone is not trusted. */
+function sniffImage(buf: Buffer): string | undefined {
+  if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.length >= 6 && /^GIF8[79]a$/.test(buf.subarray(0, 6).toString('latin1'))) return 'image/gif';
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  return undefined;
+}
+
+/** Decode file bytes as text, honouring UTF-8 and UTF-16 byte order marks. Returns undefined for binary data. */
+function decodeText(buf: Buffer): string | undefined {
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) return buf.subarray(2, buf.length - (buf.length % 2)).toString('utf16le');
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    const le = Buffer.from(buf.subarray(2, buf.length - (buf.length % 2)));
+    return le.swap16().toString('utf16le');
+  }
+  if (looksBinary(buf)) return undefined;
+  const text = buf.toString('utf8');
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
 function textResult(text: string, summary: string): ToolResult {
   return { content: text, display: { summary } };
 }
@@ -180,10 +201,14 @@ export const readTool: Tool<ReadInput> = {
         return errorResult(`Image ${abs} is ${(st.size / 1024 / 1024).toFixed(1)} MB, above the ${MAX_IMAGE_BYTES / 1024 / 1024} MB limit. Resize it first (e.g. with ImageMagick via Bash).`);
       }
       const data = await fs.promises.readFile(abs);
+      const actual = sniffImage(data);
+      if (!actual) {
+        return errorResult(`${abs} is ${data.length === 0 ? 'empty' : 'not a valid PNG, JPEG, GIF or WebP image'}, so it cannot be shown as an image. Use Bash (e.g. \`file\`) to inspect it.`, 'Invalid image');
+      }
       ctx.readFileState.set(abs, st.mtimeMs);
       const blocks: Array<TextBlock | ImageBlock> = [
-        { type: 'text', text: `Image file ${abs} (${media}, ${(st.size / 1024).toFixed(1)} KB)` },
-        { type: 'image', source: { type: 'base64', media_type: media, data: data.toString('base64') } },
+        { type: 'text', text: `Image file ${abs} (${actual}, ${(st.size / 1024).toFixed(1)} KB)` },
+        { type: 'image', source: { type: 'base64', media_type: actual, data: data.toString('base64') } },
       ];
       return { content: blocks, display: { summary: `Read image (${(st.size / 1024).toFixed(1)} KB)` } };
     }
@@ -194,8 +219,10 @@ export const readTool: Tool<ReadInput> = {
         const text = await runPdftotext(abs, ctx.signal);
         ctx.readFileState.set(abs, st.mtimeMs);
         if (!text.trim()) return textResult(`<notice>${abs} contains no extractable text (it may be a scanned PDF).</notice>`, 'No text in PDF');
-        const pages = text.split('\f').length;
-        const w = windowLines(text.replace(/\f/g, '\n'), input.offset, input.limit, abs);
+        // pdftotext ends every page (including the last) with a form feed.
+        const body = text.replace(/\f\s*$/, '');
+        const pages = body.split('\f').length;
+        const w = windowLines(body.replace(/\f/g, '\n'), input.offset, input.limit, abs);
         return textResult(`PDF ${abs} (${pages} page${pages === 1 ? '' : 's'})\n${w.body}`, `Read ${w.shown} lines from PDF`);
       } catch (e) {
         return errorResult((e as Error).message);
@@ -210,7 +237,7 @@ export const readTool: Tool<ReadInput> = {
     // Notebooks
     if (ext === '.ipynb') {
       try {
-        const text = readNotebook(buf.toString('utf8'), abs);
+        const text = readNotebook(decodeText(buf) ?? buf.toString('utf8'), abs);
         ctx.readFileState.set(abs, st.mtimeMs);
         const cells = (text.match(/<cell index=/g) ?? []).length;
         return textResult(truncateEnd(text, MAX_OUTPUT_CHARS), `Read notebook (${plural(cells, 'cell')})`);
@@ -219,13 +246,13 @@ export const readTool: Tool<ReadInput> = {
       }
     }
 
-    if (looksBinary(buf)) {
+    const decoded = decodeText(buf);
+    if (decoded === undefined) {
       return errorResult(`${abs} appears to be a binary file and cannot be shown as text. Use Bash (e.g. \`file\`, \`xxd | head\`) to inspect it.`, 'Binary file');
     }
 
     ctx.readFileState.set(abs, st.mtimeMs);
-    let text = buf.toString('utf8');
-    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    const text = decoded;
     if (text.length === 0) {
       return textResult(`<notice>The file ${abs} exists but is empty.</notice>`, 'Empty file');
     }
