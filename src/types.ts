@@ -118,7 +118,6 @@ export interface Settings {
   theme?: 'dark' | 'light';
   showThinking?: boolean;
   verbose?: boolean;
-  includeCoAuthoredBy?: boolean;
   cleanupPeriodDays?: number;
   /** a shell command whose stdout is the API key (used when CRACKED_API_KEY is not set) */
   apiKeyHelper?: string;

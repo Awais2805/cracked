@@ -225,7 +225,7 @@ export function builtinCommands(): SlashCommand[] {
     },
     {
       name: 'status',
-      description: 'Show version, model, account and environment status',
+      description: 'Show version, model, API and environment status',
       run: async (_args, ctx) => {
         const c = ctx.config;
         const sources = c.settingsSources ?? [];

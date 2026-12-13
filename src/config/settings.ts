@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { HookEvent, HookMatcher, Settings } from '../types.js';
@@ -435,6 +436,35 @@ export function updateSettingsFile(
   mutate(current);
   // writeFileAtomic writes through a symlink (e.g. a dotfiles repo) and keeps the file's mode.
   writeFileAtomic(file, JSON.stringify(current, null, 2) + '\n');
+  if (scope === 'local' && !r.exists) ensureGitIgnored(file);
+}
+
+/**
+ * Keep a newly created settings.local.json out of git: unless git already ignores it, add it to the
+ * repository's own info/exclude file (personal, never committed, so nothing shows up in git status).
+ * Best effort: outside git, or without a git binary, nothing happens.
+ */
+export function ensureGitIgnored(file: string): void {
+  const dir = path.dirname(file);
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: dir, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  try {
+    const top = git('rev-parse', '--show-toplevel');
+    try {
+      git('check-ignore', '-q', file);
+      return; // already ignored
+    } catch {
+      /* exit 1: not ignored */
+    }
+    const exclude = path.resolve(dir, git('rev-parse', '--git-path', 'info/exclude'));
+    const rel = '/' + path.relative(fs.realpathSync(top), fs.realpathSync(file)).split(path.sep).join('/');
+    const current = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '';
+    if (current.split(/\r?\n/).includes(rel)) return;
+    fs.mkdirSync(path.dirname(exclude), { recursive: true });
+    fs.appendFileSync(exclude, `${current && !current.endsWith('\n') ? '\n' : ''}${rel}\n`);
+  } catch {
+    /* not a git repository, or git is unavailable */
+  }
 }
 
 /** Get a dotted key ("permissions.defaultMode") from an object. */

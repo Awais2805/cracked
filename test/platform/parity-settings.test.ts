@@ -1,9 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { configCommand, mcpCommand, trustCommand, type ManageIo } from '../../src/commands/manage.js';
 import { ConfigError, loadConfig, readApiKey } from '../../src/config/index.js';
-import { loadSettingsDetailed, settingValueProblem, validateSettings } from '../../src/config/settings.js';
+import { loadSettingsDetailed, settingValueProblem, updateSettingsFile, validateSettings } from '../../src/config/settings.js';
 import { settleStartupTrust } from '../../src/config/startup.js';
 import { isFolderTrusted, listTrustedFolders, setFolderTrust, splitUntrusted } from '../../src/config/trust.js';
 import { gatherServers } from '../../src/mcp/index.js';
@@ -63,6 +64,17 @@ describe('parity: settings hierarchy', () => {
     expect(settings.mcpServers?.s?.command).toBe('managed');
     expect(settings.mcpServers?.c?.command).toBe('c');
     expect(sources.map((s) => s.scope)).toEqual(['user', 'project', 'local', 'managed']);
+  });
+
+  it('a newly created settings.local.json is kept out of git via info/exclude', () => {
+    const repo = tmpDir('cracked-parity-git-');
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    updateSettingsFile('local', repo, f.stateDir, (s) => { s.model = 'v1'; });
+    updateSettingsFile('local', repo, f.stateDir, (s) => { s.model = 'v2'; });
+    const exclude = fs.readFileSync(path.join(repo, '.git', 'info', 'exclude'), 'utf8');
+    expect(exclude.split('\n').filter((l) => l === '/.cracked/settings.local.json')).toHaveLength(1);
+    const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: repo, encoding: 'utf8' });
+    expect(status).not.toMatch(/settings\.local\.json/);
   });
 
   it('a project file can not approve its own .mcp.json servers', () => {
