@@ -116,6 +116,33 @@ function userText(m: Message): string {
     .join('\n');
 }
 
+const SUMMARY_INTRO =
+  'This session continues from an earlier conversation that was summarised because it grew too long for the context window. ' +
+  'The summary below covers everything up to this point:\n\n';
+const PENDING_MID_HEAD = "The user's most recent request, which you were still working on when the conversation was summarised:\n\n";
+const PENDING_MID_TAIL = '\n\nContinue from the current state described above without asking the user to repeat anything.';
+const PENDING_OPEN_HEAD = "The user's most recent request (not yet answered):\n\n";
+
+/**
+ * The user-typed request in a message. Blocks written by an earlier compaction are not a request:
+ * the summary block is dropped and a carried-over pending block yields the original request text.
+ */
+function requestText(m: Message): { text: string; carriedMidTask: boolean } {
+  let carriedMidTask = false;
+  const parts = blocksOf(m).map((b) => {
+    if (b.type === 'image') return '[image omitted]';
+    if (b.type !== 'text') return '';
+    if (b.text.startsWith(SUMMARY_INTRO)) return '';
+    if (b.text.startsWith(PENDING_MID_HEAD) && b.text.endsWith(PENDING_MID_TAIL)) {
+      carriedMidTask = true;
+      return b.text.slice(PENDING_MID_HEAD.length, -PENDING_MID_TAIL.length);
+    }
+    if (b.text.startsWith(PENDING_OPEN_HEAD)) return b.text.slice(PENDING_OPEN_HEAD.length);
+    return b.text;
+  });
+  return { text: parts.filter((t) => t.trim()).join('\n'), carriedMidTask };
+}
+
 /**
  * The latest user-typed request (not tool results) and whether it is still pending,
  * i.e. the assistant has not produced a final answer (an assistant message without tool calls) after it.
@@ -124,14 +151,18 @@ export function findPendingRequest(messages: Message[]): { text: string; midTask
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (m.role !== 'user') continue;
-    const text = userText(m);
-    if (!text) continue; // tool-result-only message
+    const { text, carriedMidTask } = requestText(m);
+    if (!text) {
+      // a tool-result-only message, or an earlier summary with nothing pending (the request was answered)
+      if (blocksOf(m).some((b) => b.type === 'text' && b.text.startsWith(SUMMARY_INTRO))) return undefined;
+      continue;
+    }
     const after = messages.slice(i + 1);
     const finished = after.some(
       (a) => a.role === 'assistant' && !blocksOf(a).some((b) => b.type === 'tool_use') && userText({ role: 'user', content: a.content }).length > 0,
     );
     if (finished) return undefined;
-    return { text, midTask: after.length > 0 };
+    return { text, midTask: after.length > 0 || carriedMidTask };
   }
   return undefined;
 }
@@ -147,18 +178,15 @@ export function buildCompactedHistory(summary: string, pending?: { text: string;
   const blocks: ContentBlock[] = [
     {
       type: 'text',
-      text:
-        'This session continues from an earlier conversation that was summarised because it grew too long for the context window. ' +
-        'The summary below covers everything up to this point:\n\n' +
-        summary,
+      text: SUMMARY_INTRO + summary,
     },
   ];
   if (pending) {
     blocks.push({
       type: 'text',
       text: pending.midTask
-        ? `The user's most recent request, which you were still working on when the conversation was summarised:\n\n${pending.text}\n\nContinue from the current state described above without asking the user to repeat anything.`
-        : `The user's most recent request (not yet answered):\n\n${pending.text}`,
+        ? `${PENDING_MID_HEAD}${pending.text}${PENDING_MID_TAIL}`
+        : `${PENDING_OPEN_HEAD}${pending.text}`,
     });
   }
   return [{ role: 'user', content: blocks }];
@@ -176,6 +204,8 @@ export async function compactMessages(messages: Message[], opts: CompactOptions)
   while (start < messages.length - 1 && estimateTokens(renderTranscript(messages.slice(start))) > budget) {
     start += Math.max(1, Math.ceil((messages.length - start) * 0.1));
   }
+
+  start = alignStart(messages, start);
 
   let lastErr: unknown;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
@@ -207,10 +237,19 @@ export async function compactMessages(messages: Message[], opts: CompactOptions)
       lastErr = e;
       if (opts.signal?.aborted) throw e;
       if (!isContextOverflowError(e) || start >= messages.length - 1) throw e;
-      start += Math.max(1, Math.ceil((messages.length - start) * 0.25));
+      start = alignStart(messages, start + Math.max(1, Math.ceil((messages.length - start) * 0.25)));
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error('Compaction failed');
+}
+
+/**
+ * Move a split point off user messages that carry tool results, so the trimmed transcript does not
+ * open with results whose tool calls were dropped. Never moves past the last message.
+ */
+function alignStart(messages: Message[], start: number): number {
+  while (start > 0 && start < messages.length - 1 && messages[start].role === 'user' && blocksOf(messages[start]).some((b) => b.type === 'tool_result')) start++;
+  return start;
 }
 
 function abortErr(): Error {
