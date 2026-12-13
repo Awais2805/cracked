@@ -178,7 +178,8 @@ export function createSessionStore(stateDir: string): SessionStoreExt {
         if (!line.trim()) continue;
         try {
           const rec = JSON.parse(line);
-          if (rec?.type === 'message' && rec.message && (rec.message.role === 'user' || rec.message.role === 'assistant')) {
+          const content = rec?.message?.content;
+          if (rec?.type === 'message' && (rec.message?.role === 'user' || rec.message?.role === 'assistant') && (typeof content === 'string' || Array.isArray(content))) {
             messages.push(rec.message as Message);
           } else if (rec?.type === 'meta' && !known.has(id)) {
             const meta = readMeta(file);
@@ -195,7 +196,14 @@ export function createSessionStore(stateDir: string): SessionStoreExt {
     },
 
     list(cwd?: string): SessionMeta[] {
-      const metas = cwd ? listDir(path.join(root, projectSlug(path.resolve(cwd)))) : projectDirs().flatMap(listDir);
+      let metas: SessionMeta[];
+      if (cwd) {
+        // different directories can share a slug ("/a/b-c" and "/a-b/c"), so check the recorded cwd
+        const abs = path.resolve(cwd);
+        metas = listDir(path.join(root, projectSlug(abs))).filter((m) => !m.cwd || path.resolve(m.cwd) === abs);
+      } else {
+        metas = projectDirs().flatMap(listDir);
+      }
       return metas.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
     },
 
@@ -208,7 +216,7 @@ export function createSessionStore(stateDir: string): SessionStoreExt {
     },
 
     resolveId(idOrPrefix: string, cwd?: string): string | undefined {
-      const q = idOrPrefix.trim();
+      const q = idOrPrefix.trim().toLowerCase(); // ids are lower-case UUIDs; the CLI accepts any case
       if (!q) return undefined;
       const pools = cwd ? [store.list(cwd), store.list()] : [store.list()];
       for (const pool of pools) {
