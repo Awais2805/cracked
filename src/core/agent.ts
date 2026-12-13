@@ -784,17 +784,15 @@ export class Agent implements AgentApi {
       return { content: `This action was blocked by a PreToolUse hook: ${reason}`, isError: true };
     }
 
-    // permissions
+    // permissions: deny rules (and plan mode) always win; otherwise a hook decision overrides the rules
     let decision: 'allow' | 'deny' | 'ask';
-    if (pre.permissionDecision === 'allow') decision = 'allow';
-    else if (pre.permissionDecision === 'ask') decision = 'ask';
-    else {
-      try {
-        decision = this.opts.permissions.check(tool, input, ctx);
-      } catch (e) {
-        return { content: `Error: the permission check failed: ${errMsg(e)}`, isError: true };
-      }
+    try {
+      decision = this.opts.permissions.check(tool, input, ctx);
+    } catch (e) {
+      return { content: `Error: the permission check failed: ${errMsg(e)}`, isError: true };
     }
+    const forceAsk = decision !== 'deny' && pre.permissionDecision === 'ask';
+    if (decision !== 'deny' && pre.permissionDecision) decision = pre.permissionDecision;
     if (decision === 'deny') {
       const plan = this.opts.permissions.mode === 'plan';
       return {
@@ -805,7 +803,7 @@ export class Agent implements AgentApi {
       };
     }
     if (decision === 'ask') {
-      const answer = await this.askUser(tool, input, ctx, signal);
+      const answer = await this.askUser(tool, input, ctx, signal, forceAsk);
       if (answer.behavior === 'deny') {
         const fb = answer.feedback?.trim();
         return { content: fb ? `${DENIED_RESULT} The user said: ${fb}` : DENIED_RESULT, isError: true };
@@ -846,13 +844,13 @@ export class Agent implements AgentApi {
   }
 
   /** Ask the user (serialised so parallel tools never open two dialogs at once). */
-  private askUser(tool: Tool, input: any, ctx: ToolContext, signal: AbortSignal): Promise<PermissionDecision> {
+  private askUser(tool: Tool, input: any, ctx: ToolContext, signal: AbortSignal, forceAsk = false): Promise<PermissionDecision> {
     const run = async (): Promise<PermissionDecision> => {
       if (signal.aborted) throw new AbortedError();
-      // a rule added while this call waited in the queue may now allow it
+      // a rule added while this call waited in the queue may now allow it (unless a hook demanded a prompt)
       try {
         const again = this.opts.permissions.check(tool, input, ctx);
-        if (again === 'allow') return { behavior: 'allow' };
+        if (again === 'allow' && !forceAsk) return { behavior: 'allow' };
         if (again === 'deny') return { behavior: 'deny' };
       } catch { /* fall through to asking */ }
       let req: PermissionRequest | undefined;
