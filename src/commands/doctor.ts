@@ -16,11 +16,7 @@ const API_TIMEOUT_MS = 8000;
 export async function runDoctor(config: Config, ext?: ExtensionRegistry, mcp?: McpManager): Promise<Check[]> {
   const checks: Check[] = [];
 
-  checks.push(
-    config.apiKey
-      ? { level: 'ok', name: 'API key', detail: process.env.CRACKED_API_KEY ? 'set via CRACKED_API_KEY' : `found in ${keyFilePath()}` }
-      : { level: 'fail', name: 'API key', detail: `missing: put your key in ${keyFilePath()} or set CRACKED_API_KEY` },
-  );
+  checks.push(keyCheck(config.apiKey));
 
   if (config.apiKey) {
     const started = Date.now();
@@ -91,6 +87,31 @@ export async function runDoctor(config: Config, ext?: ExtensionRegistry, mcp?: M
     }
   }
   return checks;
+}
+
+/** Where the key came from (mirrors readApiKey: a blank CRACKED_API_KEY falls back to the file) and whether the file is private. */
+function keyCheck(apiKey: string): Check {
+  const file = keyFilePath();
+  const fromEnv = Boolean(process.env.CRACKED_API_KEY?.trim());
+  let stat: fs.Stats | undefined;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    /* no key file */
+  }
+  if (!apiKey) {
+    const detail = stat?.isFile()
+      ? `${file} is empty: put your key in it or set CRACKED_API_KEY`
+      : `missing: put your key in ${file} or set CRACKED_API_KEY`;
+    return { level: 'fail', name: 'API key', detail };
+  }
+  const source = fromEnv ? 'set via CRACKED_API_KEY' : `found in ${file}`;
+  const loose = stat?.isFile() && process.platform !== 'win32' ? stat.mode & 0o077 : 0;
+  if (loose) {
+    const mode = (stat!.mode & 0o777).toString(8);
+    return { level: 'warn', name: 'API key', detail: `${source}; ${file} is mode ${mode}, readable by others: run chmod 600 ${file}` };
+  }
+  return { level: 'ok', name: 'API key', detail: source };
 }
 
 function hostOf(url: string): string {
