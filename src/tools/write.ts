@@ -67,12 +67,13 @@ export const writeTool: Tool<WriteInput> = {
   validate(input) {
     if (!input || typeof input.file_path !== 'string' || !input.file_path.trim()) return 'file_path is required';
     if (typeof input.content !== 'string') return 'content is required and must be a string';
+    if (/[\\/]$/.test(input.file_path.trim())) return `file_path must name a file, not a directory: ${input.file_path.trim()}`;
     return undefined;
   },
   permissionRequest(input, ctx): PermissionRequest {
     const p = plan(input, ctx);
     const rel = relativeForDisplay(p.abs, ctx.config.cwd);
-    const exists = !('error' in p) && p.before !== null;
+    const exists = 'error' in p ? fs.existsSync(p.abs) : p.before !== null;
     let detail: string | undefined;
     if (!('error' in p)) detail = exists ? unifiedDiff(rel, p.before ?? '', input.content) : truncateEnd(input.content, 4000);
     return {
