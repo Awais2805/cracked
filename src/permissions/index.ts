@@ -46,7 +46,10 @@ function toolNameMatches(ruleTool: string, toolName: string): boolean {
   if ((ruleTool === 'Edit' || ruleTool === 'Write') && EDIT_PATH_TOOLS.has(toolName)) return true;
   if (ruleTool === 'Read' && READ_PATH_TOOLS.has(toolName)) return true;
   if (ruleTool.startsWith('mcp__') && toolName.startsWith('mcp__')) {
-    const parts = ruleTool.split('__'); // ['', 'mcp'?] -> "mcp__srv" => ['mcp', 'srv']
+    // MCP tool names carry sanitized server and tool names (see sanitizeName in src/mcp), so sanitize the rule the same way.
+    const safeRule = ruleTool.replace(/[^a-zA-Z0-9_*-]/g, '_');
+    if (safeRule === toolName) return true;
+    const parts = safeRule.split('__'); // ['', 'mcp'?] -> "mcp__srv" => ['mcp', 'srv']
     if (parts.length === 2 || (parts.length === 3 && (parts[2] === '*' || parts[2] === ''))) {
       return toolName.startsWith(`mcp__${parts[1]}__`);
     }
@@ -84,6 +87,11 @@ export function matchBashContent(ruleContent: string, command: string): boolean 
   return wildcardMatch(normalizeCommand(rc), cmd);
 }
 
+/** Escape glob syntax in a literal path (the project root, the home directory) so picomatch reads it verbatim. */
+function escapeGlob(s: string): string {
+  return s.replace(/[*?[\]{}()!+@\\]/g, '\\$&');
+}
+
 function expandHomePath(p: string): string {
   if (p === '~') return os.homedir();
   if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
@@ -98,19 +106,19 @@ export function pathRulePatterns(pattern: string, root: string): string[] {
   if (p.startsWith('//')) {
     out.push(p.slice(1));
   } else if (p === '~' || p.startsWith('~/')) {
-    out.push(expandHomePath(p));
+    out.push(escapeGlob(os.homedir()) + p.slice(1));
   } else if (p.startsWith('/')) {
     // Project-root relative by convention, but also honour it as absolute so deny rules are never weaker.
-    out.push(path.posix.join(root, p.slice(1)), p);
+    out.push(path.posix.join(escapeGlob(root), p.slice(1)), p);
   } else {
     p = p.replace(/^\.\//, '');
     if (!p.includes('/')) out.push(`**/${p}`); // a bare name matches anywhere, like .gitignore
-    else out.push(path.posix.join(root, p));
+    else out.push(path.posix.join(escapeGlob(root), p));
   }
   // A plain directory also covers everything inside it.
-  const extra: string[] = [];
-  for (const o of out) if (!/[*?[\]{}]/.test(o.split('/').pop() ?? '')) extra.push(o.replace(/\/+$/, '') + '/**');
-  return [...out, ...extra];
+  // Judged on the rule's own last segment: escaped characters from the root or home directory are not globs.
+  if (/[*?[\]{}]/.test(p.replace(/\/+$/, '').split('/').pop() ?? '')) return out;
+  return [...out, ...out.map((o) => o.replace(/\/+$/, '') + '/**')];
 }
 
 function matchPathContent(ruleContent: string, absPath: string, root: string): boolean {
@@ -139,7 +147,11 @@ export function matchRule(rule: string, toolName: string, content: string | unde
   const family = ruleFamily(parsed.tool === '*' ? toolName : parsed.tool);
   if (family === 'bash') return matchBashContent(parsed.content, content);
   if (family === 'path') return matchPathContent(parsed.content, content, root);
-  return wildcardMatch(parsed.content.trim(), String(content).trim());
+  const rc = parsed.content.trim();
+  const value = String(content).trim();
+  // Host names are case-insensitive, and URL parsing always lower-cases them.
+  if (rc.startsWith('domain:') && value.startsWith('domain:')) return wildcardMatch(rc.toLowerCase(), value.toLowerCase());
+  return wildcardMatch(rc, value);
 }
 
 // ───────────────────────────── bash compound handling ─────────────────────────────
@@ -352,7 +364,11 @@ export function createPermissionManager(config: Config): CrackedPermissionManage
       const outside = (absPaths ?? []).some((p) => !insideAny(p, roots));
       if (outside) {
         // Only a path-specific allow rule can pre-approve writes outside the workspace.
-        const specific = rules.allow.filter((r) => parseRule(r)?.content !== undefined && parseRule(r)!.content!.trim() !== '*');
+        // A bare name such as `Edit(*.md)` matches at any depth, so it only vouches for files inside the workspace.
+        const specific = rules.allow.filter((r) => {
+          const c = parseRule(r)?.content?.trim().replace(/^\.\//, '');
+          return !!c && c !== '*' && (c.includes('/') || c === '~');
+        });
         if (absPaths!.every((p) => specific.some((r) => matchRule(r, name, p, config.cwd)))) {
           return { decision: 'allow', reason: 'A path rule allows writing outside the workspace.' };
         }
