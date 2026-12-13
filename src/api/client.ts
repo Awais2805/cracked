@@ -290,7 +290,12 @@ export async function* streamMessage(
     const ctype = res.headers.get('content-type') ?? '';
     if (ctype.includes('application/json')) {
       // Some gateways answer a stream request with a plain JSON message; accept it.
-      const j = await res.json();
+      let j: any;
+      try { j = await res.json(); } catch (e) {
+        if (signal?.aborted) throw abortError(signal);
+        if (idledOut) throw new ApiError('Timed out waiting for the API to respond', { retryable: true });
+        throw new ApiError(`API returned an unreadable JSON response: ${(e as Error)?.message ?? e}`, { status: res.status, retryable: true, cause: e });
+      }
       if (j?.type === 'error') throw new ApiError(`API error: ${j.error?.message ?? 'unknown'}`, { status: res.status, type: j.error?.type });
       return yield* replayMessage(j);
     }
@@ -325,6 +330,8 @@ export async function* streamMessage(
         let ev: any;
         try { ev = JSON.parse(sse.data); } catch {
           if (sse.data.trim() === '[DONE]') break;
+          // a non-JSON error event still carries the reason: report it rather than dropping it
+          if (sse.event === 'error') throw new ApiError(`API stream error: ${sse.data.slice(0, 2000)}`, { retryable: true });
           continue; // tolerate junk lines
         }
         const type: string = ev?.type ?? sse.event;
