@@ -144,7 +144,7 @@ export interface Config {
   /** (A4, optional) git root or cwd: where project settings / .cracked dirs live */
   projectRoot?: string;
   /** (A4, optional) settings files that were found, lowest precedence first (for /status, /doctor) */
-  settingsSources?: Array<{ scope: 'legacy' | 'user' | 'project' | 'local' | 'cli'; path: string; error?: string }>;
+  settingsSources?: Array<{ scope: 'legacy' | 'user' | 'project' | 'local' | 'cli'; path: string; error?: string; warnings?: string[] }>;
 }
 
 // ───────────────────────────── Tools (src/tools) ─────────────────────────────

@@ -1,6 +1,6 @@
 import { parseArgs } from './config/args.js';
 import { ConfigError, loadConfig } from './config/index.js';
-import { mergeHooks } from './config/settings.js';
+import { mergeHooks, settingsProblems } from './config/settings.js';
 import { allCommands, findCommand, parseSlash } from './commands/index.js';
 import { setRuntime, type BackgroundShellInfo } from './commands/runtime.js';
 import { Agent } from './core/agent.js';
@@ -95,6 +95,7 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
     throw err;
   }
   const printMode = config.printMode;
+  for (const p of settingsProblems(config.settingsSources ?? [])) process.stderr.write(`warning: settings: ${p}\n`);
   if (opts.maxTurns) config.settings.maxTurns = opts.maxTurns;
 
   const debug = (msg: string) => {
