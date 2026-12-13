@@ -549,6 +549,12 @@ export class Agent implements AgentApi {
     );
     const live = new Map<number, ContentBlock>();
     const done = new Map<number, ContentBlock>();
+    // usage reported so far; a request that is cut short still consumed (and is billed for) its input
+    let seen: Usage | undefined;
+    const recordPartial = () => {
+      if (seen) this.recordUsage(seen, this.model, emit, false);
+      seen = undefined;
+    };
     const salvage = (): ContentBlock[] => {
       const out: ContentBlock[] = [];
       const idx = new Set([...live.keys(), ...done.keys()]);
@@ -565,11 +571,15 @@ export class Agent implements AgentApi {
       while (true) {
         const r = await gen.next();
         if (r.done) {
-          if (signal.aborted) return { aborted: true, partial: salvage() };
+          if (signal.aborted) { recordPartial(); return { aborted: true, partial: salvage() }; }
           return { result: r.value, aborted: false };
         }
         const ev: StreamEvent = r.value;
         switch (ev.type) {
+          case 'message_start':
+          case 'message_stop':
+            seen = ev.usage;
+            break;
           case 'block_start':
             live.set(ev.index, ev.block);
             break;
@@ -590,10 +600,12 @@ export class Agent implements AgentApi {
         }
         if (signal.aborted) {
           void gen.return(undefined as never).catch(() => {});
+          recordPartial();
           return { aborted: true, partial: salvage() };
         }
       }
     } catch (e) {
+      recordPartial();
       if (isAbort(e, signal)) return { aborted: true, partial: salvage() };
       throw e;
     }
