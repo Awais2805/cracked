@@ -104,13 +104,48 @@ async function readBody(res: Response, signal: AbortSignal): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-function decode(buf: Buffer, contentType: string): string {
-  const charset = /charset=([^;]+)/i.exec(contentType)?.[1]?.trim().replace(/["']/g, '') || 'utf-8';
+function sniffCharset(buf: Buffer, contentType: string, sniffMeta: boolean): string {
+  // A byte-order mark wins over everything else (WHATWG encoding sniffing).
+  if (buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) return 'utf-8';
+  if (buf[0] === 0xff && buf[1] === 0xfe) return 'utf-16le';
+  if (buf[0] === 0xfe && buf[1] === 0xff) return 'utf-16be';
+  const header = /(?:^|;)\s*charset\s*=\s*([^;]+)/i.exec(contentType)?.[1]?.trim().replace(/["']/g, '');
+  if (header) return header;
+  if (sniffMeta) {
+    const head = buf.subarray(0, 4096).toString('latin1');
+    const meta = /<meta\b[^>]*?charset\s*=\s*["']?\s*([\w.:-]+)/i.exec(head)?.[1];
+    if (meta) return meta;
+  }
+  return 'utf-8';
+}
+
+function decode(buf: Buffer, contentType: string, sniffMeta = false): string {
+  const charset = sniffCharset(buf, contentType, sniffMeta);
   try {
     return new TextDecoder(charset).decode(buf);
   } catch {
     return new TextDecoder('utf-8').decode(buf);
   }
+}
+
+function mimeOf(contentType: string): string {
+  return contentType.split(';')[0]!.trim().toLowerCase();
+}
+
+function isHtmlMime(mime: string): boolean {
+  return mime === 'text/html' || mime === 'application/xhtml+xml' || mime.endsWith('+html');
+}
+
+function isTextMime(mime: string): boolean {
+  if (mime.startsWith('text/')) return true;
+  const sub = mime.split('/')[1] ?? '';
+  // Match the subtype or its structured-syntax suffix, not a substring: "openxmlformats" (docx/xlsx) is a zip.
+  return /(?:^|[+.-])(?:json|ndjson|jsonl|xml|yaml|javascript|ecmascript|toml)$/.test(sub);
+}
+
+function looksBinary(buf: Buffer): boolean {
+  if ((buf[0] === 0xff && buf[1] === 0xfe) || (buf[0] === 0xfe && buf[1] === 0xff)) return false;
+  return buf.subarray(0, 8192).includes(0);
 }
 
 type FetchOutcome = { kind: 'ok'; entry: CacheEntry } | { kind: 'redirect'; from: string; to: string; status: number } | { kind: 'error'; message: string };
@@ -158,15 +193,15 @@ async function fetchUrl(start: URL, signal: AbortSignal): Promise<FetchOutcome> 
       const snippet = oneLine(decode(buf, contentType).replace(/<[^>]+>/g, ' '), 300);
       return { kind: 'error', message: `HTTP ${res.status} ${res.statusText} from ${current.href}${snippet ? `: ${snippet}` : ''}` };
     }
-    const ct = contentType.toLowerCase();
+    const mime = mimeOf(contentType);
     let text: string;
-    const raw = decode(buf, contentType);
-    if (ct.includes('html') || (!ct && /^\s*<(!doctype html|html)/i.test(raw))) {
+    const raw = !mime && looksBinary(buf) ? null : decode(buf, contentType, !mime || isHtmlMime(mime));
+    if (raw !== null && (isHtmlMime(mime) || (!mime && /^\s*<(!doctype html|html)/i.test(raw)))) {
       text = htmlToMarkdown(raw);
-    } else if (!ct || ct.startsWith('text/') || ct.includes('json') || ct.includes('xml') || ct.includes('javascript') || ct.includes('yaml')) {
+    } else if (raw !== null && (!mime || isTextMime(mime))) {
       text = raw;
     } else {
-      return { kind: 'error', message: `${current.href} returned binary content (${contentType}); WebFetch only handles text and HTML. Download it with Bash (curl -o) if you need the file.` };
+      return { kind: 'error', message: `${current.href} returned binary content (${contentType || 'no content type'}); WebFetch only handles text and HTML. Download it with Bash (curl -o) if you need the file.` };
     }
     return { kind: 'ok', entry: { at: Date.now(), finalUrl: current.href, contentType, status: res.status, text } };
   }
