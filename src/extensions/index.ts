@@ -15,7 +15,7 @@ import type {
 } from '../types.js';
 import { builtinAgents, builtinOutputStyles } from './builtins.js';
 import { list, parseFrontmatter, str } from './frontmatter.js';
-import { discoverPlugins, type LoadedPlugin } from './plugins.js';
+import { discoverPlugins, resolveInPlugin, type LoadedPlugin } from './plugins.js';
 import { expandPluginRoot, renderTemplate } from './render.js';
 
 export { renderTemplate, substituteArguments, splitArgs, expandPluginRoot } from './render.js';
@@ -239,7 +239,7 @@ function loadOutputStyles(dir: string, source: string, warnings: string[]): Outp
 function manifestDirs(p: LoadedPlugin, key: string): string[] {
   const v = p.manifest[key];
   const rels = typeof v === 'string' ? [v] : Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
-  return rels.map((r) => path.resolve(p.def.root, expandPluginRoot(r, p.def.root))).filter(isDir);
+  return rels.map((r) => resolveInPlugin(p.def.root, r)).filter((d): d is string => !!d && isDir(d));
 }
 
 function componentDirs(p: LoadedPlugin, conventional: string, manifestKey: string): string[] {

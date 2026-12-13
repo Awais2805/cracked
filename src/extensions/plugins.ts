@@ -40,6 +40,30 @@ function readJson(file: string, warnings: string[]): any | undefined {
   }
 }
 
+function within(base: string, p: string): boolean {
+  const rel = path.relative(base, p);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function realOrSelf(p: string): string {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
+/**
+ * Resolve a manifest-declared path against the plugin root. Paths that leave the plugin directory
+ * (by `..`, an absolute path or a symlink) give undefined and a warning.
+ */
+export function resolveInPlugin(root: string, rel: string, warnings?: string[]): string | undefined {
+  const full = path.resolve(root, expandPluginRoot(rel, root));
+  if (within(path.resolve(root), full) && within(realOrSelf(root), realOrSelf(full))) return full;
+  warnings?.push(`plugin at ${root}: path ${rel} is outside the plugin directory, ignored`);
+  return undefined;
+}
+
 function readManifest(root: string, warnings: string[]): Record<string, any> | undefined {
   for (const rel of MANIFEST_PATHS) {
     const file = path.join(root, rel);
@@ -68,7 +92,20 @@ function compareSemver(a: SemVer, b: SemVer): number {
   if (a.pre === b.pre) return 0;
   if (!a.pre) return 1; // a release beats its prereleases
   if (!b.pre) return -1;
-  return a.pre < b.pre ? -1 : 1;
+  // dot-separated identifiers: numeric ones compare numerically and sort before alphanumeric ones
+  const pa = a.pre.split('.');
+  const pb = b.pre.split('.');
+  for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
+    const x = pa[i]!;
+    const y = pb[i]!;
+    if (x === y) continue;
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    if (nx && ny) return Number(x) - Number(y);
+    if (nx !== ny) return nx ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  return pa.length - pb.length;
 }
 
 /**
@@ -143,7 +180,8 @@ function loadPluginHooks(root: string, manifest: Record<string, any>, warnings: 
   const mh = manifest.hooks;
   if (isObj(mh)) hooks = mergeHookMaps(hooks, hooksFromJson(mh));
   for (const rel of pathsOf(mh)) {
-    const file = path.resolve(root, expandPluginRoot(rel, root));
+    const file = resolveInPlugin(root, rel, warnings);
+    if (!file) continue;
     if (path.resolve(file) === path.join(root, 'hooks', 'hooks.json')) continue;
     hooks = mergeHookMaps(hooks, hooksFromJson(readJson(file, warnings)));
   }
@@ -175,7 +213,10 @@ function loadPluginMcp(root: string, manifest: Record<string, any>, warnings: st
   const servers: Record<string, McpServerConfig> = { ...serversFromJson(readJson(path.join(root, '.mcp.json'), warnings), root) };
   const mm = manifest.mcpServers;
   if (isObj(mm)) Object.assign(servers, serversFromJson(mm, root));
-  for (const rel of pathsOf(mm)) Object.assign(servers, serversFromJson(readJson(path.resolve(root, expandPluginRoot(rel, root)), warnings), root));
+  for (const rel of pathsOf(mm)) {
+    const file = resolveInPlugin(root, rel, warnings);
+    if (file) Object.assign(servers, serversFromJson(readJson(file, warnings), root));
+  }
   return Object.keys(servers).length ? servers : undefined;
 }
 
@@ -184,7 +225,7 @@ function buildPlugin(
   fallbackName: string,
   marketplace: string | undefined,
   version: string | undefined,
-  enabled: (name: string) => boolean,
+  enabled: (names: string[]) => boolean,
   origin: LoadedPlugin['origin'],
   warnings: string[],
 ): LoadedPlugin {
@@ -193,7 +234,7 @@ function buildPlugin(
   const def: PluginDef = {
     name,
     root,
-    enabled: enabled(name) || (name !== fallbackName && enabled(fallbackName)),
+    enabled: enabled(name === fallbackName ? [name] : [name, fallbackName]),
     ...(marketplace ? { marketplace } : {}),
     ...(typeof manifest.version === 'string' ? { version: manifest.version } : version ? { version } : {}),
     ...(typeof manifest.description === 'string' ? { description: manifest.description } : {}),
@@ -236,7 +277,7 @@ export function discoverPlugins(
     const root = path.join(userDir, entry);
     if (!isDir(root)) continue;
     try {
-      const p = buildPlugin(root, entry, undefined, undefined, (n) => ep[n] !== false, 'user', warnings);
+      const p = buildPlugin(root, entry, undefined, undefined, (ns) => ns.every((n) => ep[n] !== false), 'user', warnings);
       if (names.has(p.def.name)) {
         warnings.push(`plugin ${p.def.name}: duplicate name at ${root}, skipped`);
         continue;
@@ -273,7 +314,7 @@ export function discoverPlugins(
           pname,
           market,
           path.basename(vdir),
-          (n) => ep[`${n}@${market}`] === true || ep[n] === true,
+          (ns) => ns.some((n) => ep[`${n}@${market}`] === true || ep[n] === true),
           'legacy',
           warnings,
         );
