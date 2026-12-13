@@ -13,6 +13,9 @@ import type { HookCommand, HookEvent, HookMatcher, HookResult, HookRunner } from
 
 export const DEFAULT_HOOK_TIMEOUT_S = 60;
 const MAX_OUTPUT = 1024 * 1024;
+/** After the hook process exits, how long to wait for its stdio to drain before giving up on it
+ *  (a backgrounded grandchild may hold the pipes open indefinitely). */
+const EXIT_DRAIN_MS = 250;
 const CONTEXT_EVENTS = new Set<HookEvent>(['UserPromptSubmit', 'SessionStart']);
 
 export interface HookExecution {
@@ -44,10 +47,12 @@ export function execHook(cmd: HookCommand, stdin: string, cwd: string, signal?: 
     let stderr = '';
     let timedOut = false;
     let settled = false;
+    let drainTimer: ReturnType<typeof setTimeout> | undefined;
     const finish = (r: Omit<HookExecution, 'command' | 'stdout' | 'stderr' | 'timedOut'>) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (drainTimer) clearTimeout(drainTimer);
       signal?.removeEventListener('abort', onAbort);
       resolve({ command: cmd.command, stdout, stderr, timedOut, ...r });
     };
@@ -78,6 +83,16 @@ export function execHook(cmd: HookCommand, stdin: string, cwd: string, signal?: 
     child.stderr?.on('data', (d: Buffer) => { if (stderr.length < MAX_OUTPUT) stderr += d.toString('utf8'); });
     child.on('error', (e) => finish({ exitCode: null, error: e.message }));
     child.on('close', (code) => finish({ exitCode: code, error: timedOut ? `timed out after ${timeoutMs / 1000}s` : undefined }));
+    // The hook itself has exited, but a process it backgrounded may keep stdout/stderr open, so 'close'
+    // would wait for the timeout. Give the pipes a moment to drain, then finish with the real exit code.
+    child.on('exit', (code) => {
+      if (timedOut || settled) return;
+      drainTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        finish({ exitCode: code });
+      }, EXIT_DRAIN_MS);
+    });
     child.stdin?.on('error', () => { /* hook may not read stdin (EPIPE) */ });
     try {
       child.stdin?.end(stdin);
@@ -142,9 +157,11 @@ export function mergeResults(results: Array<HookResult>): HookResult {
   const reasons: string[] = [];
   const contexts: string[] = [];
   const errors: string[] = [];
+  // when something blocks or denies, only the blocking reasons explain it (not e.g. an "allow" hook's reason)
+  const stops = results.some((r) => r.block || r.permissionDecision === 'deny');
   for (const r of results) {
     if (r.block) out.block = true;
-    if (r.reason) reasons.push(r.reason);
+    if (r.reason && (!stops || r.block || r.permissionDecision === 'deny')) reasons.push(r.reason);
     if (r.additionalContext) contexts.push(r.additionalContext);
     if (r.errors) errors.push(...r.errors);
     if (r.permissionDecision && (!out.permissionDecision || DECISION_RANK[r.permissionDecision] > DECISION_RANK[out.permissionDecision])) {
