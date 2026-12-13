@@ -7,6 +7,7 @@ import { getPath, isUnsafeKey, parseSettingValue, redactSettings, setPath, updat
 import { estimateTokens, estimateToolTokens } from '../core/tokens.js';
 import { memoryFilePath, projectInstructionFiles } from '../prompt/system.js';
 import type { CommandContext, CommandResult, ContentBlock, Effort, Message, SlashCommand } from '../types.js';
+import { agentsCommand } from './agents.js';
 import { formatChecks, runDoctor } from './doctor.js';
 import { initPrompt, reviewPrompt, securityReviewPrompt } from './prompts.js';
 import { runtime } from './runtime.js';
@@ -302,7 +303,7 @@ export function builtinCommands(): SlashCommand[] {
       description: 'View and edit permission rules',
       run: async () => ({ type: 'picker', picker: 'permissions' }),
     },
-    { name: 'agents', description: 'List subagent types', run: async () => ({ type: 'picker', picker: 'agents' }) },
+    agentsCommand,
     { name: 'skills', description: 'List available skills', run: async () => ({ type: 'picker', picker: 'skills' }) },
     { name: 'plugins', description: 'List and toggle plugins', run: async () => ({ type: 'picker', picker: 'plugins' }) },
     {

@@ -10,8 +10,10 @@ import type {
   HookResult,
   Message,
   PermissionDecision,
+  PermissionManager,
   PermissionRequest,
   StreamEvent,
+  SubagentInfo,
   SubagentRunOptions,
   TextBlock,
   TodoItem,
@@ -44,6 +46,8 @@ interface InternalOptions {
   isSubagent?: boolean;
   agentId?: string;
   agentType?: string;
+  /** only read-only tool calls may run (Explore, Plan, agents with readOnly), whatever the permission mode */
+  readOnly?: boolean;
   /** retry base delay override (tests) */
   retryBaseMs?: number;
 }
@@ -159,6 +163,29 @@ export function repairHistory(messages: Message[]): Message[] {
   return out;
 }
 
+/** The todo list as the last successful TodoWrite call in a history left it (restores todos on resume). */
+export function todosFromHistory(messages: Message[]): TodoItem[] {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.role !== 'assistant') continue;
+    const uses = blocksOf(m).filter((b): b is ToolUseBlock => b.type === 'tool_use' && b.name === 'TodoWrite');
+    for (let k = uses.length - 1; k >= 0; k--) {
+      const u = uses[k]!;
+      const next = messages[i + 1];
+      const res = next && Array.isArray(next.content)
+        ? next.content.find((b): b is ToolResultBlock => b.type === 'tool_result' && b.tool_use_id === u.id)
+        : undefined;
+      if (!res || res.is_error) continue;
+      const todos = (u.input as { todos?: unknown })?.todos;
+      if (!Array.isArray(todos)) continue;
+      return todos.filter(
+        (t): t is TodoItem => !!t && typeof t.content === 'string' && ['pending', 'in_progress', 'completed'].includes(t.status),
+      );
+    }
+  }
+  return [];
+}
+
 let syntheticIdCounter = 0;
 
 /**
@@ -249,6 +276,40 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number
 
 type Emit = (e: AgentEvent) => void;
 
+/** Tools a subagent never gets: it cannot start subagents of its own or leave plan mode. */
+const SUBAGENT_EXCLUDED_TOOLS = new Set(['Task', 'TaskOutput', 'ExitPlanMode']);
+
+interface SubagentRecord {
+  info: SubagentInfo;
+  defn: AgentDef;
+  child: Agent;
+  /** settles when the current run ends */
+  done?: Promise<string>;
+  /** spend already added to the parent */
+  rolled: { usage: Usage; cost: number };
+  /** a finished background run whose completion the parent model has not been told about */
+  unannounced: boolean;
+}
+
+/**
+ * The parent's permission manager as a subagent sees it: the same rules and mode, but the mode
+ * cannot be changed from inside the subagent.
+ */
+function subagentPermissions(parent: PermissionManager): PermissionManager {
+  return {
+    get mode() { return parent.mode; },
+    set mode(_m) { /* a subagent cannot change the session's permission mode */ },
+    setMode() { /* a subagent cannot change the session's permission mode */ },
+    check: (tool, input, ctx) => parent.check(tool, input, ctx),
+    addRule: (kind, rule, scope) => parent.addRule(kind, rule, scope),
+    rules: () => parent.rules(),
+  };
+}
+
+function isReadOnlyCall(tool: Tool, input: any): boolean {
+  try { return tool.isReadOnly(input) === true; } catch { return false; }
+}
+
 interface StreamOutcome {
   result?: AssistantResult;
   /** content salvaged when aborted mid-stream */
@@ -276,6 +337,7 @@ export class Agent implements AgentApi {
   private readonly ctx: ToolContext;
   private signal: AbortSignal = new AbortController().signal;
   private subagentCount = 0;
+  private readonly subagents = new Map<string, SubagentRecord>();
   private permissionQueue: Promise<unknown> = Promise.resolve();
   /** message count when contextTokens was last measured; -1 = stale */
   private contextMeasuredAt = -1;
@@ -294,6 +356,7 @@ export class Agent implements AgentApi {
     this.cwd = opts.config.cwd;
     if (this.messages.length) {
       this.contextTokens = this.estimateContext();
+      this.todos = todosFromHistory(this.messages);
     }
 
     const self = this;
@@ -316,6 +379,7 @@ export class Agent implements AgentApi {
       },
       isSubagent: internal.isSubagent ?? false,
       agentId: internal.agentId,
+      subagentOutput: (id, o) => self.subagentOutput(id, o),
     };
   }
 
@@ -338,6 +402,10 @@ export class Agent implements AgentApi {
   setEffort(e: Effort): void { this.effort = e; }
   setSystemPrompt(p: string): void { this.systemPrompt = p; }
   setTools(tools: Tool[]): void { this.tools = [...tools]; }
+
+  listSubagents(): SubagentInfo[] {
+    return [...this.subagents.values()].map((r) => ({ ...r.info }));
+  }
 
   async compact(onEvent: (e: AgentEvent) => void, instructions?: string, signal?: AbortSignal): Promise<void> {
     const emit = this.safeEmit(onEvent);
@@ -426,6 +494,8 @@ export class Agent implements AgentApi {
         if (isAbort(e, signal)) return this.endInterrupted(emit);
         emit({ type: 'notice', level: 'warn', text: `Auto-compaction failed: ${errMsg(e)}` });
       }
+
+      this.announceBackgroundResults();
 
       let outcome: StreamOutcome;
       try {
@@ -792,6 +862,14 @@ export class Agent implements AgentApi {
     const vErr = await raceAbort(Promise.resolve(tool.validate ? tool.validate(input, ctx) : undefined), signal);
     if (vErr) return { content: `Error: ${vErr}`, isError: true };
 
+    // read-only agents: enforced here, before hooks and permission modes can allow anything
+    if (this.internal.readOnly && !isReadOnlyCall(tool, input)) {
+      return {
+        content: `${tool.name} was blocked: the ${this.internal.agentType ?? 'current'} agent is read-only and may not modify files or run commands that change anything. Report what should change instead.`,
+        isError: true,
+      };
+    }
+
     // PreToolUse hook
     const pre = await this.runHook('PreToolUse', { tool_name: tool.name, tool_input: input }, tool.name, emit);
     if (pre.block || pre.permissionDecision === 'deny') {
@@ -916,24 +994,71 @@ export class Agent implements AgentApi {
   // ───────────────────────────── subagents ─────────────────────────────
 
   private async runSubagent(o: SubagentRunOptions, progress?: (text: string) => void): Promise<string> {
-    const defs: AgentDef[] = this.opts.extensions?.agents ?? [];
-    const defn =
-      defs.find((d) => d.name === o.agentType) ?? defs.find((d) => d.name.toLowerCase() === String(o.agentType ?? '').toLowerCase());
-    if (!defn) {
-      const names = defs.map((d) => d.name).join(', ') || '(none)';
-      return `Error: unknown agent type "${o.agentType}". Valid agent types: ${names}`;
+    if (this.internal.isSubagent) return 'Error: subagents cannot start further subagents.';
+    let rec: SubagentRecord;
+    if (o.resume) {
+      const found = this.findSubagent(o.resume);
+      if (!found) {
+        const ids = [...this.subagents.keys()].join(', ') || '(none)';
+        return `Error: no subagent with id "${o.resume}" in this session. Known ids: ${ids}`;
+      }
+      if (found.info.status === 'running') return `Error: subagent ${found.info.id} is still running; wait for it with TaskOutput before resuming it.`;
+      rec = found;
+      if (o.description) rec.info.description = o.description;
+    } else {
+      const defs: AgentDef[] = this.opts.extensions?.agents ?? [];
+      const defn =
+        defs.find((d) => d.name === o.agentType) ?? defs.find((d) => d.name.toLowerCase() === String(o.agentType ?? '').toLowerCase());
+      if (!defn) {
+        const names = defs.map((d) => d.name).join(', ') || '(none)';
+        return `Error: unknown agent type "${o.agentType}". Valid agent types: ${names}`;
+      }
+      rec = this.createSubagent(defn, o);
+    }
+    rec.info.background = !!o.background;
+    try { o.onStart?.(rec.info.id); } catch { /* caller bug */ }
+
+    if (!o.background) {
+      const p = this.executeSubagent(rec, o, o.signal ?? this.signal, progress);
+      rec.done = p;
+      return p;
     }
 
+    // background: its own abort signal, so ending the parent's turn does not stop it
+    rec.done = this.executeSubagent(rec, { ...o, onEvent: undefined }, new AbortController().signal);
+    rec.done.then(
+      () => { rec.unannounced = true; },
+      (e) => {
+        rec.info.status = 'failed';
+        rec.info.endedAt = Date.now();
+        rec.info.result = `Error: ${errMsg(e)}`;
+        rec.unannounced = true;
+      },
+    );
+    return (
+      `Started ${rec.defn.name} subagent ${rec.info.id} in the background. ` +
+      `You will be told when it finishes; read its report with TaskOutput (agent_id "${rec.info.id}"). ` +
+      'Carry on with other work meanwhile.'
+    );
+  }
+
+  private createSubagent(defn: AgentDef, o: SubagentRunOptions): SubagentRecord {
     const wanted = o.model ?? defn.model;
     const model = !wanted || wanted === 'inherit' ? this.model : resolveModel(wanted);
-    const allowed = defn.tools && !defn.tools.includes('*') ? new Set(defn.tools.map((t) => t.replace(/\(.*$/, '').trim())) : undefined;
-    const tools = this.tools.filter((t) => t.name !== 'Task' && (!allowed || allowed.has(t.name)));
+    const strip = (t: string) => t.replace(/\(.*$/, '').trim();
+    const allowed = defn.tools && !defn.tools.includes('*') ? new Set(defn.tools.map(strip)) : undefined;
+    const denied = new Set((defn.disallowedTools ?? []).map(strip));
+    const tools = this.tools.filter(
+      (t) => !SUBAGENT_EXCLUDED_TOOLS.has(t.name) && (!allowed || allowed.has(t.name)) && !denied.has(t.name),
+    );
     const n = ++this.subagentCount;
+    const id = `agent-${n}`;
     const childId = `${this.sessionId}-sub-${n}`;
     const date = new Date().toISOString().slice(0, 10);
     const systemPrompt =
       `${defn.systemPrompt.trim()}\n\n# Environment\n` +
       `- Working directory: ${this.cwd}\n- Platform: ${process.platform}\n- Date: ${date}\n\n` +
+      (defn.readOnly ? 'You are read-only: tools that modify files or state are blocked.\n\n' : '') +
       'You are running as a subagent for another agent. Work autonomously; you cannot ask the user questions. ' +
       'When done, reply with a concise final report: that last message is all the caller will see.';
 
@@ -941,46 +1066,83 @@ export class Agent implements AgentApi {
       {
         config: { ...this.opts.config, model, cwd: this.cwd },
         tools,
-        permissions: this.opts.permissions,
+        permissions: subagentPermissions(this.opts.permissions),
         askPermission: this.opts.askPermission,
         hooks: this.opts.hooks,
         extensions: this.opts.extensions,
         systemPrompt,
         sessionId: childId,
-        setPermissionMode: this.opts.setPermissionMode,
+        setPermissionMode: () => { /* subagents cannot change the permission mode */ },
       },
-      { isSubagent: true, agentId: childId, agentType: defn.name, retryBaseMs: this.internal.retryBaseMs },
+      { isSubagent: true, agentId: childId, agentType: defn.name, readOnly: !!defn.readOnly, retryBaseMs: this.internal.retryBaseMs },
     );
     child.effort = this.effort;
+    const rec: SubagentRecord = {
+      info: { id, agentType: defn.name, description: o.description, status: 'running', background: !!o.background, startedAt: Date.now() },
+      defn,
+      child,
+      rolled: { usage: emptyUsage(), cost: 0 },
+      unannounced: false,
+    };
+    this.subagents.set(id, rec);
+    return rec;
+  }
 
+  private findSubagent(id: string): SubagentRecord | undefined {
+    const key = String(id ?? '').trim();
+    if (!key) return undefined;
+    const exact = this.subagents.get(key);
+    if (exact) return exact;
+    const matches = [...this.subagents.values()].filter((r) => r.info.id.endsWith(`-${key}`) || r.info.id.startsWith(key));
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  /** Run one prompt on a subagent and build its report. Spend is rolled into this agent as a delta. */
+  private async executeSubagent(rec: SubagentRecord, o: SubagentRunOptions, signal: AbortSignal, progress?: (text: string) => void): Promise<string> {
+    const { child, defn } = rec;
+    rec.info.status = 'running';
+    rec.info.startedAt = Date.now();
+    rec.info.endedAt = undefined;
+    rec.info.result = undefined;
+    rec.unannounced = false;
     let toolUses = 0;
     let lastError = '';
     let interrupted = false;
+    let stopReason: string | null = null;
     const started = Date.now();
-    const signal = o.signal ?? this.signal;
-    await child.run(
-      o.prompt,
-      (ev) => {
-        try { o.onEvent?.(ev); } catch { /* caller bug must not break the child */ }
-        if (ev.type === 'tool_start') {
-          toolUses++;
-          progress?.(ev.label);
-        } else if (ev.type === 'retry') {
-          progress?.(`retrying (${ev.attempt}): ${ev.error}`);
-        } else if (ev.type === 'compact_start') {
-          progress?.('compacting context');
-        } else if (ev.type === 'notice' && ev.level === 'error') {
-          lastError = ev.text;
-        } else if (ev.type === 'turn_end') {
-          interrupted = ev.interrupted;
-        }
-      },
-      signal,
-    );
-
-    // roll the child's spend into the parent
-    addUsage(this.totalUsage, child.totalUsage);
-    this.totalCostUsd += child.totalCostUsd;
+    try {
+      await child.run(
+        o.prompt,
+        (ev) => {
+          try { o.onEvent?.(ev); } catch { /* caller bug must not break the child */ }
+          if (ev.type === 'tool_start') {
+            toolUses++;
+            progress?.(ev.label);
+          } else if (ev.type === 'retry') {
+            progress?.(`retrying (${ev.attempt}): ${ev.error}`);
+          } else if (ev.type === 'compact_start') {
+            progress?.('compacting context');
+          } else if (ev.type === 'notice' && ev.level === 'error') {
+            lastError = ev.text;
+          } else if (ev.type === 'turn_end') {
+            interrupted = ev.interrupted;
+            stopReason = ev.stopReason;
+          }
+        },
+        signal,
+      );
+    } finally {
+      // roll the child's new spend into the parent
+      const delta: Usage = {
+        input_tokens: child.totalUsage.input_tokens - rec.rolled.usage.input_tokens,
+        output_tokens: child.totalUsage.output_tokens - rec.rolled.usage.output_tokens,
+        cache_read_input_tokens: (child.totalUsage.cache_read_input_tokens ?? 0) - (rec.rolled.usage.cache_read_input_tokens ?? 0),
+        cache_creation_input_tokens: (child.totalUsage.cache_creation_input_tokens ?? 0) - (rec.rolled.usage.cache_creation_input_tokens ?? 0),
+      };
+      addUsage(this.totalUsage, delta);
+      this.totalCostUsd += child.totalCostUsd - rec.rolled.cost;
+      rec.rolled = { usage: { ...child.totalUsage }, cost: child.totalCostUsd };
+    }
 
     const last = [...child.messages].reverse().find((m) => m.role === 'assistant');
     let text = textOf(last).trim();
@@ -989,7 +1151,48 @@ export class Agent implements AgentApi {
     const tokens = child.totalUsage.input_tokens + child.totalUsage.output_tokens +
       (child.totalUsage.cache_read_input_tokens ?? 0) + (child.totalUsage.cache_creation_input_tokens ?? 0);
     const secs = ((Date.now() - started) / 1000).toFixed(1);
-    return `${text}\n\n[${defn.name} subagent: ${toolUses} tool use${toolUses === 1 ? '' : 's'} · ${tokens.toLocaleString('en-US')} tokens · ${secs}s]`;
+    const report = `${text}\n\n[${defn.name} subagent: ${toolUses} tool use${toolUses === 1 ? '' : 's'} · ${tokens.toLocaleString('en-US')} tokens · ${secs}s]`;
+    rec.info.status = interrupted ? 'interrupted' : stopReason === 'error' ? 'failed' : 'completed';
+    rec.info.endedAt = Date.now();
+    rec.info.result = report;
+    return report;
+  }
+
+  private async subagentOutput(
+    id: string,
+    o: { block: boolean; timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<SubagentInfo | undefined> {
+    const rec = this.findSubagent(id);
+    if (!rec) return undefined;
+    if (o.block && rec.info.status === 'running' && rec.done) {
+      const waits: Array<Promise<unknown>> = [rec.done.catch(() => undefined)];
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      if (o.timeoutMs && o.timeoutMs > 0) waits.push(new Promise((r) => { timer = setTimeout(r, o.timeoutMs); }));
+      const sig = o.signal;
+      let onAbort: (() => void) | undefined;
+      if (sig) waits.push(new Promise((r) => { onAbort = () => r(undefined); if (sig.aborted) r(undefined); else sig.addEventListener('abort', onAbort, { once: true }); }));
+      try {
+        await Promise.race(waits);
+      } finally {
+        if (timer) clearTimeout(timer);
+        if (sig && onAbort) sig.removeEventListener('abort', onAbort);
+      }
+    }
+    if (rec.info.status !== 'running') rec.unannounced = false;
+    return { ...rec.info };
+  }
+
+  /** Tell the model (in the message about to be sent) which background subagents have finished. */
+  private announceBackgroundResults(): void {
+    const done = [...this.subagents.values()].filter((r) => r.unannounced && r.info.status !== 'running');
+    if (!done.length) return;
+    const last = this.messages[this.messages.length - 1];
+    if (last?.role !== 'user') return;
+    for (const r of done) r.unannounced = false;
+    const lines = done.map((r) => `- ${r.info.id} (${r.info.agentType}: ${r.info.description}) ${r.info.status}. Read its report with TaskOutput.`);
+    const note: TextBlock = { type: 'text', text: `<background-agents>\nBackground subagents finished:\n${lines.join('\n')}\n</background-agents>` };
+    this.messages[this.messages.length - 1] = { role: 'user', content: [...blocksOf(last), note] };
+    this.persist();
   }
 
   // ───────────────────────────── history ─────────────────────────────
