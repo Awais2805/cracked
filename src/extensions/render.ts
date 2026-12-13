@@ -56,13 +56,10 @@ export function substituteArguments(body: string, args: string): string {
   const trimmed = args.trim();
   const positional = splitArgs(trimmed);
   let used = false;
-  let out = body.replace(/\$ARGUMENTS\b/g, () => {
+  // one pass, so inserted arguments are never rescanned for placeholders
+  let out = body.replace(/\$ARGUMENTS\b|\$([1-9])(?![0-9])/g, (_m, d: string | undefined) => {
     used = true;
-    return trimmed;
-  });
-  out = out.replace(/\$([1-9])(?![0-9])/g, (_m, d: string) => {
-    used = true;
-    return positional[Number(d) - 1] ?? '';
+    return d === undefined ? trimmed : (positional[Number(d) - 1] ?? '');
   });
   if (!used && trimmed) out = `${out.trimEnd()}\n\nARGUMENTS: ${trimmed}`;
   return out;
