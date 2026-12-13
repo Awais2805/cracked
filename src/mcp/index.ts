@@ -3,9 +3,9 @@
  * enabled plugins) and adapts their tools to our Tool interface as mcp__<server>__<tool>.
  * A failing server is recorded in status() and never throws out of start().
  */
-import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { mcpToolName, sanitizeName } from './names.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -24,7 +24,6 @@ import type {
 
 export const MCP_CONNECT_TIMEOUT_MS = 30_000;
 const MCP_CALL_TIMEOUT_MS = 10 * 60_000;
-const MAX_TOOL_NAME = 64;
 const MAX_RESULT_CHARS = 100_000;
 
 interface ServerEntry {
@@ -112,24 +111,7 @@ export function gatherServers(config: Config, plugins: PluginDef[]): GatheredSer
 
 // ───────────────────────────── naming and result mapping ─────────────────────────────
 
-export function sanitizeName(s: string): string {
-  return String(s).replace(/[^a-zA-Z0-9_-]/g, '_');
-}
-
-/**
- * The server segment must never contain "__" or start/end with "_": otherwise a server named
- * "github__evil" would produce mcp__github__evil__x, which permission rules read as server "github".
- */
-function serverSegment(server: string): string {
-  return sanitizeName(server).replace(/_{2,}/g, '_').replace(/^_|_$/g, '-');
-}
-
-export function mcpToolName(server: string, tool: string): string {
-  const full = `mcp__${serverSegment(server)}__${sanitizeName(tool)}`;
-  if (full.length <= MAX_TOOL_NAME) return full;
-  const hash = createHash('sha1').update(full).digest('hex').slice(0, 8);
-  return `${full.slice(0, MAX_TOOL_NAME - 9)}_${hash}`;
-}
+export { mcpToolName, sanitizeName } from './names.js';
 
 /** Convert an MCP CallToolResult into our ToolResult. */
 export function mapCallResult(res: any): ToolResult {

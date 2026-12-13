@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createPermissionManager, matchRule } from '../../src/permissions/index.js';
+import { mcpToolName } from '../../src/mcp/index.js';
 import { readTool } from '../../src/tools/read.js';
 import { writeTool } from '../../src/tools/write.js';
 import { webFetchTool } from '../../src/tools/webFetch.js';
@@ -55,5 +56,24 @@ describe('a30 permission rule matching', () => {
     expect(matchRule('mcp__my server', tool.name, undefined)).toBe(true);
     expect(matchRule('mcp__my server__run', tool.name, undefined)).toBe(true);
     expect(matchRule('mcp__my server__other', tool.name, undefined)).toBe(false);
+  });
+});
+
+describe('MCP rule names follow the MCP tool-name sanitizer (integrate: a29 + a30)', () => {
+  it('a rule written with the raw server name matches the tool name mcpToolName produced', () => {
+    for (const server of ['my.server.', 'a..b', '_x', 'my server']) {
+      const name = mcpToolName(server, 'run');
+      expect(matchRule(`mcp__${server}`, name, undefined)).toBe(true);
+      expect(matchRule(`mcp__${server}__run`, name, undefined)).toBe(true);
+      expect(matchRule(`mcp__${server}__*`, name, undefined)).toBe(true);
+      expect(matchRule(`mcp__${server}__other`, name, undefined)).toBe(false);
+    }
+  });
+
+  it('a deny rule on a server with dots and trailing punctuation denies its tools', () => {
+    const tool = { name: mcpToolName('my.server.', 'run'), isReadOnly: () => false } as unknown as Tool;
+    const config = makeConfig(base, {}, { permissions: { allow: ['mcp__*'], deny: ['mcp__my.server.'] } });
+    const pm = createPermissionManager(config);
+    expect(pm.check(tool, {}, makeCtx(base, {}, config))).toBe('deny');
   });
 });

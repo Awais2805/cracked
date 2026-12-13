@@ -15,6 +15,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import picomatch from 'picomatch';
 import { updateSettingsFile } from '../config/settings.js';
+import { mcpToolName, serverSegment } from '../mcp/names.js';
 import type { Config, PermissionManager, PermissionMode, Tool, ToolContext } from '../types.js';
 import { isReadOnlySimpleCommand, normalizeCommand, parseCommand, type CommandSegment } from '../tools/bashParse.js';
 
@@ -46,13 +47,15 @@ function toolNameMatches(ruleTool: string, toolName: string): boolean {
   if ((ruleTool === 'Edit' || ruleTool === 'Write') && EDIT_PATH_TOOLS.has(toolName)) return true;
   if (ruleTool === 'Read' && READ_PATH_TOOLS.has(toolName)) return true;
   if (ruleTool.startsWith('mcp__') && toolName.startsWith('mcp__')) {
-    // MCP tool names carry sanitized server and tool names (see sanitizeName in src/mcp), so sanitize the rule the same way.
-    const safeRule = ruleTool.replace(/[^a-zA-Z0-9_*-]/g, '_');
-    if (safeRule === toolName) return true;
-    const parts = safeRule.split('__'); // ['', 'mcp'?] -> "mcp__srv" => ['mcp', 'srv']
-    if (parts.length === 2 || (parts.length === 3 && (parts[2] === '*' || parts[2] === ''))) {
-      return toolName.startsWith(`mcp__${parts[1]}__`);
-    }
+    // Name the rule's server and tool exactly as the MCP manager names them (src/mcp/names.ts), so a
+    // rule written with the raw server name ("mcp__my.server") matches its sanitized tool names.
+    const rest = ruleTool.slice('mcp__'.length);
+    const cut = rest.indexOf('__');
+    const server = cut === -1 ? rest : rest.slice(0, cut);
+    const tool = cut === -1 ? '' : rest.slice(cut + 2);
+    if (!server) return false;
+    if (tool === '' || tool === '*') return toolName.startsWith(`mcp__${serverSegment(server)}__`);
+    return toolName === mcpToolName(server, tool);
   }
   return false;
 }
