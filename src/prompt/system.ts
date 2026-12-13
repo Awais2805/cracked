@@ -132,8 +132,10 @@ function toolsSection(tools: Tool[]): string {
     '- Some calls need the user\'s approval. If a call is denied, the result says so (sometimes with the user\'s feedback): do not retry the same call unchanged; adjust your approach or ask the user what they want instead.',
     '- When several calls do not depend on each other (reading a few files, running independent searches), issue them together in one response so they run in parallel.',
     '- Relative paths are resolved against the current working directory shown below; prefer absolute paths when the location matters.',
-    '- Prefer the dedicated file tools (Read, Edit, Write, Glob, Grep) over shell equivalents for reading, searching and editing files.',
   ];
+  // Only name file tools that are actually attached (--disallowedTools can remove them).
+  const fileTools = ['Read', 'Edit', 'Write', 'Glob', 'Grep'].filter((n) => names.has(n));
+  if (fileTools.length) lines.push(`- Prefer the dedicated file tools (${fileTools.join(', ')}) over shell equivalents for reading, searching and editing files.`);
   if (names.has('TodoWrite')) lines.push('- For a task with several steps, keep a short plan with TodoWrite and update each item as you start and finish it, so the user can follow progress.');
   if (names.has('Task')) lines.push('- For a broad search across a large codebase, or a self-contained piece of work, hand it to a subagent with Task; it reports back a summary, which keeps this conversation focused.');
   if (names.has('Skill')) lines.push('- When a request matches one of the skills listed below, load it with the Skill tool before starting and follow its instructions.');
@@ -206,8 +208,8 @@ export async function buildSystemPrompt(config: Config, ext: ExtensionRegistry, 
     parts.push(`# Memory\nYour saved notes for this project (${memPath}):\n\n${memory.trimEnd()}`);
   }
 
-  // (g) skills
-  if (ext.skills.length) {
+  // (g) skills (only useful, and only true to say, when the Skill tool is attached)
+  if (ext.skills.length && tools.some((t) => t.name === 'Skill')) {
     parts.push(
       [
         '# Skills',
