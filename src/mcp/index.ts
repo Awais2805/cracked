@@ -39,6 +39,10 @@ interface ServerEntry {
   logStream?: fs.WriteStream;
   /** bumps on every (re)connect so a late, superseded connection attempt is discarded */
   generation: number;
+  /** aborts an in-flight connection attempt (kills its child process) */
+  cancelConnect?: () => void;
+  /** settles when the in-flight connection attempt has finished cleaning up */
+  connecting?: Promise<void>;
 }
 
 // ───────────────────────────── config gathering ─────────────────────────────
@@ -342,9 +346,24 @@ export function createMcpManager(config: Config, plugins: PluginDef[]): McpManag
     return cfg.type === 'http' ? [http] : [http, sse];
   };
 
-  const connect = async (entry: ServerEntry): Promise<void> => {
-    if (entry.status === 'disabled') return;
-    const generation = ++entry.generation;
+  /** Invalidate any in-flight connection attempt and abort it, so its child process is killed now. */
+  const supersede = (entry: ServerEntry): number => {
+    entry.cancelConnect?.();
+    entry.cancelConnect = undefined;
+    return ++entry.generation;
+  };
+
+  const connect = (entry: ServerEntry): Promise<void> => {
+    if (entry.status === 'disabled') return Promise.resolve();
+    const done = connectOnce(entry).finally(() => {
+      if (entry.connecting === done) entry.connecting = undefined;
+    });
+    entry.connecting = done;
+    return done;
+  };
+
+  const connectOnce = async (entry: ServerEntry): Promise<void> => {
+    const generation = supersede(entry);
     entry.status = 'connecting';
     entry.error = undefined;
     entry.tools = [];
@@ -363,15 +382,21 @@ export function createMcpManager(config: Config, plugins: PluginDef[]): McpManag
     for (const make of factories) {
       let transport: any;
       const client = new Client({ name: 'cracked', version: config.version || '0.0.0' }, { capabilities: {} });
+      let cancel!: (e: Error) => void;
+      const cancelled = new Promise<never>((_resolve, reject) => (cancel = reject));
+      cancelled.catch(() => {});
+      if (generation !== entry.generation) return;
+      entry.cancelConnect = () => cancel(new Error('connection attempt cancelled'));
+      const step = <T>(p: Promise<T>, label: string): Promise<T> => Promise.race([withTimeout(p, MCP_CONNECT_TIMEOUT_MS, label), cancelled]);
       try {
         transport = make();
-        await withTimeout(client.connect(transport), MCP_CONNECT_TIMEOUT_MS, `connecting to ${entry.name}`);
+        await step(client.connect(transport), `connecting to ${entry.name}`);
         const tools: any[] = [];
         let cursor: string | undefined;
         const caps = client.getServerCapabilities?.();
         if (!caps || caps.tools) {
           for (let page = 0; page < 50; page++) {
-            const res: any = await withTimeout(client.listTools(cursor ? { cursor } : undefined), MCP_CONNECT_TIMEOUT_MS, `listing tools of ${entry.name}`);
+            const res: any = await step(client.listTools(cursor ? { cursor } : undefined), `listing tools of ${entry.name}`);
             tools.push(...(res?.tools ?? []));
             cursor = res?.nextCursor;
             if (!cursor) break;
@@ -379,8 +404,10 @@ export function createMcpManager(config: Config, plugins: PluginDef[]): McpManag
         }
         if (generation !== entry.generation) {
           await client.close().catch(() => {});
+          await transport?.close?.().catch(() => {});
           return;
         }
+        entry.cancelConnect = undefined;
         entry.client = client;
         entry.transport = transport;
         entry.tools = adaptTools(entry, tools);
@@ -408,9 +435,11 @@ export function createMcpManager(config: Config, plugins: PluginDef[]): McpManag
         } catch {
           /* ignore */
         }
+        if (generation !== entry.generation) return;
       }
     }
     if (generation !== entry.generation) return;
+    entry.cancelConnect = undefined;
     entry.status = 'failed';
     entry.error = errText(lastErr);
   };
@@ -468,8 +497,10 @@ export function createMcpManager(config: Config, plugins: PluginDef[]): McpManag
     async close() {
       await Promise.allSettled(
         [...entries.values()].map(async (e) => {
-          e.generation++;
+          supersede(e);
+          const pending = e.connecting;
           await disconnect(e);
+          if (pending) await withTimeout(pending, 5000, `closing ${e.name}`).catch(() => {});
           if (e.status === 'connected' || e.status === 'connecting') e.status = 'disabled';
           e.logStream?.end();
           e.logStream = undefined;
