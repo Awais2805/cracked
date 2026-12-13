@@ -98,6 +98,7 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
     const j = JSON.parse(text);
     const e = j?.error ?? j;
     if (typeof e?.message === 'string') message = e.message;
+    else if (typeof j?.error === 'string' && j.error.trim()) message = j.error.trim();
     else if (typeof j?.detail === 'string') message = j.detail;
     if (typeof e?.type === 'string') type = e.type;
   } catch { /* not JSON */ }
@@ -291,10 +292,14 @@ export async function* streamMessage(
     if (ctype.includes('application/json')) {
       // Some gateways answer a stream request with a plain JSON message; accept it.
       let j: any;
-      try { j = await res.json(); } catch (e) {
+      try {
+        j = JSON.parse(await res.text());
+      } catch (e) {
         if (signal?.aborted) throw abortError(signal);
         if (idledOut) throw new ApiError('Timed out waiting for the API to respond', { retryable: true });
-        throw new ApiError(`API returned an unreadable JSON response: ${(e as Error)?.message ?? e}`, { status: res.status, retryable: true, cause: e });
+        if (e instanceof SyntaxError) throw new ApiError(`API returned invalid JSON: ${e.message}`, { status: res.status, retryable: true, cause: e });
+        if (isAbortError(e)) throw abortError(signal);
+        throw networkError(e);
       }
       if (j?.type === 'error') throw new ApiError(`API error: ${j.error?.message ?? 'unknown'}`, { status: res.status, type: j.error?.type });
       return yield* replayMessage(j);
