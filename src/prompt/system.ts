@@ -168,6 +168,19 @@ function environmentSection(config: Config): string {
   return lines.join('\n');
 }
 
+/** Instructions for the attribution setting; undefined when neither text is set (the default). */
+export function attributionSection(config: Config): string | undefined {
+  const a = config.settings.attribution;
+  if (!a || typeof a !== 'object') return undefined;
+  const commit = typeof a.commit === 'string' ? a.commit.trim() : '';
+  const pr = typeof a.pr === 'string' ? a.pr.trim() : '';
+  if (!commit && !pr) return undefined;
+  const lines = ['# Attribution'];
+  if (commit) lines.push(`When you write a git commit message, end it with a blank line and then exactly:\n${commit}`);
+  if (pr) lines.push(`When you write a pull request description, end it with a blank line and then exactly:\n${pr}`);
+  return lines.join('\n\n');
+}
+
 /** Assemble the system prompt. See ARCHITECTURE.md for the order of the sections. */
 export async function buildSystemPrompt(config: Config, ext: ExtensionRegistry, tools: Tool[]): Promise<string> {
   const parts: string[] = [];
@@ -181,6 +194,10 @@ export async function buildSystemPrompt(config: Config, ext: ExtensionRegistry, 
 
   // (c) environment
   parts.push(environmentSection(config));
+
+  // (c2) attribution for commits and pull requests (settings.attribution)
+  const attr = attributionSection(config);
+  if (attr) parts.push(attr);
 
   // (d) output style
   const styleName = config.settings.outputStyle;

@@ -76,7 +76,8 @@ describe('MCP helpers', () => {
       { name: 'plug', root: '/plugins/plug', enabled: true, mcpServers: { tool: { command: '${CLAUDE_PLUGIN_ROOT}/bin/x', args: ['${CRACKED_PLUGIN_ROOT}/cfg'] } } },
       { name: 'off', root: '/plugins/off', enabled: false, mcpServers: { never: { command: 'x' } } },
     ];
-    const config = makeConfig(dir, {}, { mcpServers: { shared: { command: 'from-settings' } } });
+    // .mcp.json servers start only once approved (parity-settings)
+    const config = makeConfig(dir, {}, { mcpServers: { shared: { command: 'from-settings' } }, enableAllProjectMcpServers: true });
     const all = gatherServers(config, plugins);
     const by = Object.fromEntries(all.map((s) => [s.name, s]));
     expect(Object.keys(by).sort()).toEqual(['proj', 'shared', 'tool']);

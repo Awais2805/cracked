@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { costUsd, modelInfo, resolveModel } from '../api/models.js';
 import { expandHome } from '../config/paths.js';
-import { getPath, isUnsafeKey, parseSettingValue, redactSettings, setPath, updateSettingsFile } from '../config/settings.js';
+import { getPath, isUnsafeKey, parseSettingValue, redactSettings, setPath, settingValueProblem, updateSettingsFile } from '../config/settings.js';
 import { estimateTokens, estimateToolTokens } from '../core/tokens.js';
 import { memoryFilePath, projectInstructionFiles } from '../prompt/system.js';
 import type { CommandContext, CommandResult, ContentBlock, Effort, Message, SlashCommand } from '../types.js';
@@ -273,6 +273,8 @@ export function builtinCommands(): SlashCommand[] {
           if (!key || (sub === 'set' && !rest.length)) return text(`Usage: /config ${sub} <key>${sub === 'set' ? ' <value>' : ''}`);
           if (key.split('.').some(isUnsafeKey)) return text(`Invalid settings key "${key}".`);
           const value = sub === 'set' ? parseSettingValue(rest.join(' ')) : undefined;
+          const problem = sub === 'set' ? settingValueProblem(key, value) : undefined;
+          if (problem) return text(`Not saved: ${problem}.`);
           try {
             updateSettingsFile('user', ctx.config.cwd, ctx.config.stateDir, (s) => setPath(s, key, value));
           } catch (err: any) {

@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HookEvent, HookMatcher, Settings } from '../types.js';
 import { findProjectRoot, writeFileAtomic } from './paths.js';
+import { isFolderTrusted, splitUntrusted } from './trust.js';
 
 export type SettingsScope = 'user' | 'project' | 'local';
-export type SettingsSourceScope = 'legacy' | SettingsScope;
+export type SettingsSourceScope = 'legacy' | SettingsScope | 'cli' | 'managed';
 
 export interface SettingsSource {
   scope: SettingsSourceScope;
@@ -19,6 +20,19 @@ export interface LoadedSettings {
   settings: Settings;
   /** files that exist (parsed or not), lowest precedence first */
   sources: SettingsSource[];
+  /** folder trust of the project root; withheld lists the project settings that were not applied */
+  trust: { root: string; trusted: boolean; withheld: string[] };
+}
+
+export interface LoadSettingsOptions {
+  /**
+   * true (default, for tools that only read or edit files): apply the project files in full;
+   * false: withhold their trust-gated keys (see trust.ts); 'check': look the project root up in the
+   * trust store. Anything that runs the agent must pass 'check' (loadConfig does).
+   */
+  trust?: boolean | 'check';
+  /** command-line layer, merged above the files and below managed settings */
+  cliLayer?: Settings;
 }
 
 export const HOOK_EVENTS: readonly HookEvent[] = [
@@ -177,6 +191,19 @@ function jsonHint(text: string): string {
 const PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypassPermissions'];
 const EFFORT_VALUES = ['low', 'medium', 'high', 'xhigh', 'max'];
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isStringList = (v: unknown): boolean => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+/** Keys cracked does not support; reported with the reason instead of "unknown key". */
+const UNSUPPORTED_KEYS: Record<string, string> = {
+  includeCoAuthoredBy: 'cracked adds no attribution of its own; use "attribution": {"commit": "...", "pr": "..."}',
+  forceLoginMethod: 'cracked has no account login (it uses an API key)',
+  awsAuthRefresh: 'cracked only talks to its own provider',
+  awsCredentialExport: 'cracked only talks to its own provider',
+  otelHeadersHelper: 'cracked has no telemetry',
+};
+
+/** .mcp.json approvals are personal; a project file cannot approve its own servers. */
+const PERSONAL_ONLY_KEYS = ['enableAllProjectMcpServers', 'enabledMcpjsonServers', 'disabledMcpjsonServers'] as const;
 
 /** Top-level keys with their check; the message says what was expected. */
 const KEY_CHECKS: Record<string, [(v: unknown) => boolean, string]> = {
@@ -198,9 +225,14 @@ const KEY_CHECKS: Record<string, [(v: unknown) => boolean, string]> = {
   theme: [(v) => v === 'dark' || v === 'light', '"dark" or "light"'],
   showThinking: [(v) => typeof v === 'boolean', 'true or false'],
   verbose: [(v) => typeof v === 'boolean', 'true or false'],
-  includeCoAuthoredBy: [(v) => typeof v === 'boolean', 'true or false'],
   cleanupPeriodDays: [(v) => isNum(v) && v >= 0, 'a number of days (0 or more)'],
   disableAllHooks: [(v) => typeof v === 'boolean', 'true or false'],
+  apiKeyHelper: [(v) => typeof v === 'string' && v.trim() !== '', 'a shell command'],
+  attribution: [(v) => isPlainObject(v) && Object.values(v).every((x) => typeof x === 'string'), 'an object like {"commit": "...", "pr": "..."}'],
+  enableAllProjectMcpServers: [(v) => typeof v === 'boolean', 'true or false'],
+  enabledMcpjsonServers: [isStringList, 'a list of server names'],
+  disabledMcpjsonServers: [isStringList, 'a list of server names'],
+  disabledMcpServers: [isStringList, 'a list of server names'],
 };
 
 /**
@@ -214,6 +246,10 @@ export function validateSettings(raw: Settings, opts: { reportUnknown?: boolean 
   for (const [k, v] of Object.entries(raw)) {
     if (isUnsafeKey(k)) {
       warnings.push(`"${k}" is not a valid settings key; ignored`);
+      continue;
+    }
+    if (Object.hasOwn(UNSUPPORTED_KEYS, k)) {
+      warnings.push(`"${k}" is not supported: ${UNSUPPORTED_KEYS[k]}; ignored`);
       continue;
     }
     const check = Object.hasOwn(KEY_CHECKS, k) ? KEY_CHECKS[k] : undefined;
@@ -233,6 +269,10 @@ export function validateSettings(raw: Settings, opts: { reportUnknown?: boolean 
     if (perms.defaultMode !== undefined && !PERMISSION_MODES.includes(perms.defaultMode)) {
       warnings.push(`"permissions.defaultMode" must be one of ${PERMISSION_MODES.join(', ')}, got ${show(perms.defaultMode)}; ignored`);
       delete perms.defaultMode;
+    }
+    if (perms.disableBypassPermissionsMode !== undefined && perms.disableBypassPermissionsMode !== 'disable') {
+      warnings.push(`"permissions.disableBypassPermissionsMode" must be "disable", got ${show(perms.disableBypassPermissionsMode)}; ignored`);
+      delete perms.disableBypassPermissionsMode;
     }
     for (const k of PERMISSION_LIST_KEYS) {
       const list = perms[k];
@@ -257,6 +297,18 @@ export function validateSettings(raw: Settings, opts: { reportUnknown?: boolean 
     out.mcpServers = servers;
   }
   return { settings: out, warnings };
+}
+
+/**
+ * Why `value` would be dropped when loaded at the dotted `key`, or undefined when it is fine (or the
+ * key is unknown). Used to refuse `config set` values that would silently do nothing.
+ */
+export function settingValueProblem(key: string, value: unknown): string | undefined {
+  const top = key.split('.')[0]!;
+  const probe: Record<string, any> = {};
+  setPath(probe, key, value);
+  const { warnings } = validateSettings({ [top]: probe[top] });
+  return warnings.length ? warnings.join('; ') : undefined;
 }
 
 /** One human-readable line per broken file or dropped value, for startup and /doctor. */
@@ -293,18 +345,38 @@ export function importLegacySettings(raw: Record<string, any>): Settings {
   return out;
 }
 
-/** Load and merge every settings layer, reporting which files were found. */
-export function loadSettingsDetailed(cwd: string, stateDir: string): LoadedSettings {
+/**
+ * The managed (administrator) settings file: CRACKED_MANAGED_SETTINGS, else the platform location.
+ * It has the highest precedence and can not be changed from inside cracked.
+ */
+export function managedSettingsPath(): string {
+  const override = process.env.CRACKED_MANAGED_SETTINGS?.trim();
+  if (override) return path.resolve(override);
+  if (process.platform === 'darwin') return '/Library/Application Support/cracked/managed-settings.json';
+  if (process.platform === 'win32') return path.join(process.env.ProgramData || 'C:\\ProgramData', 'cracked', 'managed-settings.json');
+  return '/etc/cracked/managed-settings.json';
+}
+
+/**
+ * Load and merge every settings layer, reporting which files were found. Precedence, lowest first:
+ * legacy < user < project < local < command line < managed.
+ */
+export function loadSettingsDetailed(cwd: string, stateDir: string, opts: LoadSettingsOptions = {}): LoadedSettings {
+  const root = findProjectRoot(cwd);
+  const trusted = opts.trust === 'check' ? isFolderTrusted(root, stateDir) : opts.trust !== false;
   const layers: Array<{ scope: SettingsSourceScope; file: string }> = [
     { scope: 'legacy', file: legacySettingsPath(stateDir) },
     { scope: 'user', file: settingsFilePath('user', cwd, stateDir) },
     { scope: 'project', file: settingsFilePath('project', cwd, stateDir) },
     { scope: 'local', file: settingsFilePath('local', cwd, stateDir) },
+    { scope: 'managed', file: managedSettingsPath() },
   ];
   let merged: Settings = {};
   const sources: SettingsSource[] = [];
+  const withheld: string[] = [];
   const seen = new Set<string>();
   for (const { scope, file } of layers) {
+    if (scope === 'managed' && opts.cliLayer) merged = mergeSettings(merged, opts.cliLayer);
     // the user and legacy files never coincide, but a project at ~ could make paths repeat
     const key = path.resolve(file);
     if (seen.has(key)) continue;
@@ -316,16 +388,30 @@ export function loadSettingsDetailed(cwd: string, stateDir: string): LoadedSetti
       continue;
     }
     const imported = scope === 'legacy' ? importLegacySettings(r.settings) : r.settings;
-    const { settings: layer, warnings } = validateSettings(imported, { reportUnknown: scope !== 'legacy' });
+    const { settings: validated, warnings } = validateSettings(imported, { reportUnknown: scope !== 'legacy' });
+    let layer = validated;
+    if (scope === 'project') {
+      for (const k of PERSONAL_ONLY_KEYS) {
+        if (layer[k] === undefined) continue;
+        warnings.push(`"${k}" is only read from user or local settings; ignored`);
+        layer = { ...layer };
+        delete layer[k];
+      }
+    }
+    if ((scope === 'project' || scope === 'local') && !trusted) {
+      const split = splitUntrusted(layer);
+      layer = split.safe;
+      withheld.push(...split.withheld.map((w) => `${w} from ${path.relative(root, file) || file}`));
+    }
     sources.push({ scope, path: file, ...(warnings.length ? { warnings } : {}) });
     merged = mergeSettings(merged, layer);
   }
-  return { settings: merged, sources };
+  return { settings: merged, sources, trust: { root, trusted, withheld } };
 }
 
-/** Merged settings: legacy < user < project < local. */
-export function loadSettings(cwd: string, stateDir: string): Settings {
-  return loadSettingsDetailed(cwd, stateDir).settings;
+/** Merged settings: legacy < user < project < local < managed. */
+export function loadSettings(cwd: string, stateDir: string, opts: LoadSettingsOptions = {}): Settings {
+  return loadSettingsDetailed(cwd, stateDir, opts).settings;
 }
 
 /**

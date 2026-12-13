@@ -1,7 +1,7 @@
 import type { Effort, PermissionMode } from '../types.js';
 import type { CliOptions, OutputFormat } from './index.js';
 
-export const SUBCOMMANDS = ['mcp', 'config', 'doctor'] as const;
+export const SUBCOMMANDS = ['mcp', 'config', 'doctor', 'trust'] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];
 
 export interface ParsedArgs {

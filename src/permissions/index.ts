@@ -402,6 +402,8 @@ export function createPermissionManager(config: Config): CrackedPermissionManage
       mode = m;
     },
     setMode(m: PermissionMode) {
+      // permissions.disableBypassPermissionsMode: "disable" keeps bypass mode off however it is asked for
+      if (m === 'bypassPermissions' && config.settings?.permissions?.disableBypassPermissionsMode === 'disable') m = 'default';
       if (m === 'default' || m === 'acceptEdits' || m === 'plan' || m === 'bypassPermissions') mode = m;
     },
     check(tool, input, ctx) {

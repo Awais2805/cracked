@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { listModels } from '../api/client.js';
 import { keyFilePath } from '../config/paths.js';
+import { projectMcpJsonServers } from '../config/trust.js';
+import { projectMcpApproval } from '../mcp/index.js';
 import type { Config, ExtensionRegistry, McpManager } from '../types.js';
 
 export type CheckLevel = 'ok' | 'warn' | 'fail';
@@ -16,7 +18,7 @@ const API_TIMEOUT_MS = 8000;
 export async function runDoctor(config: Config, ext?: ExtensionRegistry, mcp?: McpManager): Promise<Check[]> {
   const checks: Check[] = [];
 
-  checks.push(keyCheck(config.apiKey));
+  checks.push(keyCheck(config.apiKey, config.settings.apiKeyHelper));
 
   if (config.apiKey) {
     const started = Date.now();
@@ -59,6 +61,23 @@ export async function runDoctor(config: Config, ext?: ExtensionRegistry, mcp?: M
         : { level: 'ok', name: 'Settings', detail: sources.length ? `${sources.length} file(s) parsed: ${sources.map((s) => s.path).join(', ')}` : 'no settings files (defaults)' },
   );
 
+  const trust = config.trust;
+  if (trust) {
+    const pending = trust.trusted
+      ? Object.keys(projectMcpJsonServers(trust.root)).filter((n) => projectMcpApproval(config.settings, n) === 'pending')
+      : [];
+    checks.push(
+      !trust.trusted && trust.withheld.length
+        ? { level: 'warn', name: 'Folder trust', detail: `${trust.root} is not trusted; not applied: ${trust.withheld.join('; ')} (run "cracked trust")` }
+        : pending.length
+          ? { level: 'warn', name: 'Folder trust', detail: `.mcp.json servers waiting for approval: ${pending.join(', ')} (cracked mcp approve <name>)` }
+          : { level: 'ok', name: 'Folder trust', detail: trust.trusted ? `${trust.root} is trusted` : 'nothing in this project needs trust' },
+    );
+  }
+  const hookCount = Object.values(config.settings.hooks ?? {}).reduce((n, ms) => n + (ms ?? []).reduce((k, m) => k + m.hooks.length, 0), 0);
+  if (config.settings.disableAllHooks) checks.push({ level: 'ok', name: 'Hooks', detail: 'disabled by disableAllHooks' });
+  else if (hookCount) checks.push({ level: 'ok', name: 'Hooks', detail: `${hookCount} hook command(s) from settings` });
+
   checks.push(
     fs.existsSync(config.systemPromptFile)
       ? { level: 'ok', name: 'Base prompt', detail: config.systemPromptFile }
@@ -92,9 +111,14 @@ export async function runDoctor(config: Config, ext?: ExtensionRegistry, mcp?: M
 }
 
 /** Where the key came from (mirrors readApiKey: a blank CRACKED_API_KEY falls back to the file) and whether the file is private. */
-function keyCheck(apiKey: string): Check {
+function keyCheck(apiKey: string, helper?: string): Check {
   const file = keyFilePath();
   const fromEnv = Boolean(process.env.CRACKED_API_KEY?.trim());
+  if (!fromEnv && helper?.trim()) {
+    return apiKey
+      ? { level: 'ok', name: 'API key', detail: 'from the apiKeyHelper command' }
+      : { level: 'fail', name: 'API key', detail: 'the apiKeyHelper command failed or printed nothing' };
+  }
   let stat: fs.Stats | undefined;
   try {
     stat = fs.statSync(file);

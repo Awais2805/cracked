@@ -1,23 +1,10 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import chalk from 'chalk';
 import { formatChecks, runDoctor } from './commands/doctor.js';
+import { configCommand, mcpCommand, trustCommand } from './commands/manage.js';
 import { parseArgs } from './config/args.js';
 import { appVersion, ConfigError, loadConfig } from './config/index.js';
-import { crackedHome, defaultStateDir, findProjectRoot } from './config/paths.js';
-import {
-  getPath,
-  loadSettingsDetailed,
-  parseSettingValue,
-  redactSettings,
-  setPath,
-  settingsFilePath,
-  updateSettingsFile,
-  type SettingsScope,
-} from './config/settings.js';
 import { loadExtensions } from './extensions/index.js';
 import { main } from './main.js';
-import type { McpServerConfig } from './types.js';
 
 const out = (s = '') => process.stdout.write(s + '\n');
 const err = (s: string) => process.stderr.write(s + '\n');
@@ -58,225 +45,28 @@ export function helpText(): string {
     opt('-h, --help', 'show this help'),
     '',
     b('Commands'),
-    opt('mcp list', 'list configured MCP servers'),
-    opt('mcp add <name> <command|url> [args...]', 'add a server (-t stdio|http|sse, -e KEY=VAL, -H "Name: value", --scope)'),
+    opt('mcp list', 'list MCP servers (settings, .mcp.json with approval state, plugins)'),
+    opt('mcp add <name> <command|url> [args...]', 'add a server (-t stdio|http|sse, -e KEY=VAL, -H "Name: value", -s local|project|user)'),
     opt('mcp add-json <name> <json>', 'add a server from a JSON definition'),
-    opt('mcp remove <name>', 'remove a server'),
+    opt('mcp get <name>', 'show one server'),
+    opt('mcp remove <name>', 'remove a server (-s to pick the scope)'),
+    opt('mcp approve|reject <name...>|--all', 'decide on servers from the project .mcp.json'),
+    opt('mcp reset-project-choices', 'forget those decisions (you will be asked again)'),
     opt('config list', 'show the merged settings'),
     opt('config get <key>', 'show one setting (dotted keys such as permissions.defaultMode)'),
     opt('config set <key> <value>', 'change a setting (--scope user|project|local, default user)'),
+    opt('config add|remove <key> <value...>', 'add to or remove from a list setting (permissions.allow, ...)'),
     opt('config unset <key>', 'remove a setting'),
+    opt('trust [path] [--revoke] [--list]', "trust a folder so its hooks, MCP servers, env and bypass mode apply"),
     opt('doctor', 'check the key, API access, tools and configuration'),
     '',
     b('Files'),
-    `  ${d('~/.config/cracked/key')}             API key (or set CRACKED_API_KEY)`,
+    `  ${d('~/.config/cracked/key')}             API key (or set CRACKED_API_KEY, or the apiKeyHelper setting)`,
     `  ${d('~/.cracked/CRACKED.md')}             base system prompt`,
     `  ${d('~/.cracked/agent/settings.json')}    user settings; project: .cracked/settings.json and settings.local.json`,
     '',
     `Inside a session, type ${c('/help')} for slash commands.`,
   ].join('\n');
-}
-
-function takeFlag(args: string[], names: string[]): string | undefined {
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]!;
-    for (const n of names) {
-      if (a === n && i + 1 < args.length) {
-        const v = args[i + 1]!;
-        args.splice(i, 2);
-        return v;
-      }
-      if (a.startsWith(`${n}=`)) {
-        args.splice(i, 1);
-        return a.slice(n.length + 1);
-      }
-    }
-  }
-  return undefined;
-}
-
-function takeBool(args: string[], names: string[]): boolean {
-  const i = args.findIndex((a) => names.includes(a));
-  if (i < 0) return false;
-  args.splice(i, 1);
-  return true;
-}
-
-function parseScope(raw: string | undefined): SettingsScope {
-  if (!raw) return 'user';
-  if (raw === 'user' || raw === 'global') return 'user';
-  if (raw === 'project' || raw === 'local') return raw;
-  throw new ConfigError(`unknown scope "${raw}" (use user, project or local)`);
-}
-
-function paths() {
-  const home = crackedHome();
-  return { home, stateDir: defaultStateDir(home), cwd: process.cwd() };
-}
-
-// ───────────────────────────── cracked mcp ─────────────────────────────
-
-async function mcpCommand(args: string[]): Promise<number> {
-  const sub = args.shift();
-  const { stateDir, cwd } = paths();
-  fs.mkdirSync(stateDir, { recursive: true });
-
-  if (!sub || sub === 'list') {
-    const config = await loadConfig({ allowMissingKey: true });
-    const rows: Array<{ name: string; source: string; server: McpServerConfig }> = [];
-    for (const [name, server] of Object.entries(config.settings.mcpServers ?? {})) rows.push({ name, source: 'settings', server });
-    const projectMcp = path.join(findProjectRoot(cwd), '.mcp.json');
-    try {
-      const json = JSON.parse(fs.readFileSync(projectMcp, 'utf8'));
-      const map = json?.mcpServers ?? json;
-      for (const [name, server] of Object.entries(map ?? {})) rows.push({ name, source: projectMcp, server: server as McpServerConfig });
-    } catch {
-      /* no project file */
-    }
-    const ext = await loadExtensions(config);
-    for (const p of ext.plugins.filter((x) => x.enabled)) {
-      for (const [name, server] of Object.entries(p.mcpServers ?? {})) rows.push({ name, source: `plugin ${p.name}`, server });
-    }
-    if (!rows.length) {
-      out('No MCP servers configured. Add one with: cracked mcp add <name> <command|url> [args...]');
-      return 0;
-    }
-    for (const r of rows) {
-      const s = r.server;
-      const kind = s.type ?? (s.url ? 'http' : 'stdio');
-      const target = s.url ?? [s.command, ...(s.args ?? [])].filter(Boolean).join(' ');
-      out(`${chalk.bold(r.name)}  ${chalk.dim(kind)}  ${target}  ${chalk.dim(`(${r.source})`)}`);
-    }
-    return 0;
-  }
-
-  if (sub === 'add' || sub === 'add-json') {
-    const scope = parseScope(takeFlag(args, ['--scope', '-s']));
-    let server: McpServerConfig;
-    let name: string | undefined;
-    if (sub === 'add-json') {
-      name = args.shift();
-      const raw = args.join(' ');
-      if (!name || !raw) throw new ConfigError('usage: cracked mcp add-json <name> <json>');
-      try {
-        server = JSON.parse(raw);
-      } catch (e: any) {
-        throw new ConfigError(`invalid JSON: ${e?.message ?? e}`);
-      }
-    } else {
-      const dashdash = args.indexOf('--');
-      const tail = dashdash >= 0 ? args.splice(dashdash).slice(1) : [];
-      const transport = takeFlag(args, ['--transport', '-t']);
-      const env: Record<string, string> = {};
-      const headers: Record<string, string> = {};
-      for (let v = takeFlag(args, ['-e', '--env']); v !== undefined; v = takeFlag(args, ['-e', '--env'])) {
-        const eq = v.indexOf('=');
-        if (eq <= 0) throw new ConfigError(`-e expects KEY=value, got "${v}"`);
-        env[v.slice(0, eq)] = v.slice(eq + 1);
-      }
-      for (let v = takeFlag(args, ['-H', '--header']); v !== undefined; v = takeFlag(args, ['-H', '--header'])) {
-        const colon = v.indexOf(':');
-        if (colon <= 0) throw new ConfigError(`-H expects "Name: value", got "${v}"`);
-        headers[v.slice(0, colon).trim()] = v.slice(colon + 1).trim();
-      }
-      name = args.shift();
-      const target = args.shift() ?? tail.shift();
-      const rest = [...args, ...tail];
-      if (!name || !target) throw new ConfigError('usage: cracked mcp add [options] <name> <command|url> [args...]');
-      const type = (transport ?? (/^https?:\/\//.test(target) ? 'http' : 'stdio')) as McpServerConfig['type'];
-      if (type !== 'stdio' && type !== 'http' && type !== 'sse') throw new ConfigError(`unknown transport "${transport}" (stdio, http or sse)`);
-      server =
-        type === 'stdio'
-          ? { type, command: target, ...(rest.length ? { args: rest } : {}), ...(Object.keys(env).length ? { env } : {}) }
-          : { type, url: target, ...(Object.keys(headers).length ? { headers } : {}) };
-    }
-    if (!server || typeof server !== 'object' || (!server.command && !server.url)) throw new ConfigError('a server needs a "command" or a "url"');
-    updateSettingsFile(scope, cwd, stateDir, (s) => {
-      s.mcpServers = { ...(s.mcpServers ?? {}), [name!]: server };
-    });
-    out(`Added MCP server "${name}" to ${settingsFilePath(scope, cwd, stateDir)}.`);
-    return 0;
-  }
-
-  if (sub === 'remove' || sub === 'rm') {
-    const scopeFlag = takeFlag(args, ['--scope', '-s']);
-    const name = args.shift();
-    if (!name) throw new ConfigError('usage: cracked mcp remove <name> [--scope user|project|local]');
-    const scopes: SettingsScope[] = scopeFlag ? [parseScope(scopeFlag)] : ['user', 'project', 'local'];
-    for (const scope of scopes) {
-      const file = settingsFilePath(scope, cwd, stateDir);
-      let has = false;
-      try {
-        has = Boolean(JSON.parse(fs.readFileSync(file, 'utf8'))?.mcpServers?.[name]);
-      } catch {
-        has = false;
-      }
-      if (!has) continue;
-      updateSettingsFile(scope, cwd, stateDir, (s) => {
-        if (s.mcpServers) delete s.mcpServers[name];
-      });
-      out(`Removed MCP server "${name}" from ${file}.`);
-      return 0;
-    }
-    err(`No MCP server named "${name}" in ${scopeFlag ? `the ${scopeFlag} settings` : 'your settings files'}.`);
-    return 1;
-  }
-
-  err(`unknown mcp command "${sub}" (list, add, add-json, remove)`);
-  return 2;
-}
-
-// ───────────────────────────── cracked config ─────────────────────────────
-
-function configCommand(args: string[]): number {
-  const { stateDir, cwd } = paths();
-  const scopeFlag = takeFlag(args, ['--scope', '-s']);
-  const global = takeBool(args, ['-g', '--global']);
-  const scope = global ? 'user' : parseScope(scopeFlag);
-  const sub = args.shift() ?? 'list';
-  const { settings, sources } = loadSettingsDetailed(cwd, stateDir);
-
-  switch (sub) {
-    case 'list':
-    case 'show': {
-      out(JSON.stringify(redactSettings(settings), null, 2));
-      if (sources.length) {
-        out(chalk.dim(`\nfrom (lowest precedence first):`));
-        for (const s of sources) out(chalk.dim(`  ${s.scope.padEnd(8)} ${s.path}${s.error ? `  [error: ${s.error}]` : ''}`));
-      }
-      return 0;
-    }
-    case 'get': {
-      const key = args.shift();
-      if (!key) throw new ConfigError('usage: cracked config get <key>');
-      const v = getPath(redactSettings(settings), key);
-      if (v === undefined) {
-        err(`${key} is not set`);
-        return 1;
-      }
-      out(typeof v === 'string' ? v : JSON.stringify(v, null, 2));
-      return 0;
-    }
-    case 'set': {
-      const key = args.shift();
-      if (!key || !args.length) throw new ConfigError('usage: cracked config set <key> <value> [--scope user|project|local]');
-      const value = parseSettingValue(args.join(' '));
-      updateSettingsFile(scope, cwd, stateDir, (s) => setPath(s, key, value));
-      out(`${key} = ${JSON.stringify(value)}  (${settingsFilePath(scope, cwd, stateDir)})`);
-      return 0;
-    }
-    case 'unset':
-    case 'remove': {
-      const key = args.shift();
-      if (!key) throw new ConfigError('usage: cracked config unset <key>');
-      updateSettingsFile(scope, cwd, stateDir, (s) => setPath(s, key, undefined));
-      out(`removed ${key} from ${settingsFilePath(scope, cwd, stateDir)}`);
-      return 0;
-    }
-    default:
-      err(`unknown config command "${sub}" (list, get, set, unset)`);
-      return 2;
-  }
 }
 
 // ───────────────────────────── cracked doctor ─────────────────────────────
@@ -327,6 +117,8 @@ export async function run(argv: string[]): Promise<number> {
         return configCommand(args);
       case 'doctor':
         return doctorCommand();
+      case 'trust':
+        return trustCommand(args);
     }
   }
   if (parsed.help) {

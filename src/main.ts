@@ -1,6 +1,8 @@
 import { parseArgs } from './config/args.js';
 import { ConfigError, loadConfig } from './config/index.js';
 import { mergeHooks, settingsProblems } from './config/settings.js';
+import { settleStartupTrust } from './config/startup.js';
+import { askYesNo } from './config/trust.js';
 import { allCommands, findCommand, parseSlash } from './commands/index.js';
 import { setRuntime, type BackgroundShellInfo } from './commands/runtime.js';
 import { Agent } from './core/agent.js';
@@ -94,8 +96,20 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
     }
     throw err;
   }
-  const printMode = config.printMode;
   for (const p of settingsProblems(config.settingsSources ?? [])) process.stderr.write(`warning: settings: ${p}\n`);
+  // folder trust and .mcp.json approvals: asked on a terminal before the UI starts, refused otherwise
+  try {
+    config = await settleStartupTrust(config, {
+      interactive: !config.printMode && Boolean(process.stdin.isTTY && process.stderr.isTTY),
+      ask: (q) => askYesNo(q),
+      warn: (m) => process.stderr.write(`warning: ${m}\n`),
+      reload: () => loadConfig(opts),
+    });
+  } catch (err: any) {
+    process.stderr.write(`${err?.message ?? err}\n`);
+    return 1;
+  }
+  const printMode = config.printMode;
   if (opts.maxTurns) config.settings.maxTurns = opts.maxTurns;
 
   const debug = (msg: string) => {

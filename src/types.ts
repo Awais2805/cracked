@@ -106,6 +106,8 @@ export interface Settings {
     deny?: string[];
     ask?: string[];
     additionalDirectories?: string[];
+    /** "disable": bypassPermissions mode can not be entered (flag, settings or Shift+Tab) */
+    disableBypassPermissionsMode?: 'disable';
   };
   hooks?: Partial<Record<HookEvent, HookMatcher[]>>;
   mcpServers?: Record<string, McpServerConfig>;
@@ -118,6 +120,17 @@ export interface Settings {
   verbose?: boolean;
   includeCoAuthoredBy?: boolean;
   cleanupPeriodDays?: number;
+  /** a shell command whose stdout is the API key (used when CRACKED_API_KEY is not set) */
+  apiKeyHelper?: string;
+  /** trailer text the model adds to git commits / pull request bodies it writes; "" = none */
+  attribution?: { commit?: string; pr?: string };
+  disableAllHooks?: boolean;
+  /** project .mcp.json approvals; only read from user, local and managed settings */
+  enableAllProjectMcpServers?: boolean;
+  enabledMcpjsonServers?: string[];
+  disabledMcpjsonServers?: string[];
+  /** servers (from any source) that are configured but not started */
+  disabledMcpServers?: string[];
   [k: string]: unknown;
 }
 
@@ -144,7 +157,9 @@ export interface Config {
   /** (A4, optional) git root or cwd: where project settings / .cracked dirs live */
   projectRoot?: string;
   /** (A4, optional) settings files that were found, lowest precedence first (for /status, /doctor) */
-  settingsSources?: Array<{ scope: 'legacy' | 'user' | 'project' | 'local' | 'cli'; path: string; error?: string; warnings?: string[] }>;
+  settingsSources?: Array<{ scope: 'legacy' | 'user' | 'project' | 'local' | 'cli' | 'managed'; path: string; error?: string; warnings?: string[] }>;
+  /** folder trust: when trusted is false, the project's risky settings (withheld) and .mcp.json were not loaded */
+  trust?: { root: string; trusted: boolean; withheld: string[] };
 }
 
 // ───────────────────────────── Tools (src/tools) ─────────────────────────────

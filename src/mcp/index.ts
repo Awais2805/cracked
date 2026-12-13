@@ -85,7 +85,27 @@ export interface GatheredServer {
   source: string;
 }
 
-/** Collect server configs. Later sources win on name clashes: plugins < .mcp.json < settings. */
+export type ProjectMcpApproval = 'approved' | 'rejected' | 'pending';
+
+/**
+ * Whether a server from the project's .mcp.json may start: disabledMcpjsonServers wins, then
+ * enableAllProjectMcpServers or enabledMcpjsonServers approve it; anything else waits for approval.
+ */
+export function projectMcpApproval(settings: Config['settings'], name: string): ProjectMcpApproval {
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  if (list(settings?.disabledMcpjsonServers).includes(name)) return 'rejected';
+  if (settings?.enableAllProjectMcpServers === true || list(settings?.enabledMcpjsonServers).includes(name)) return 'approved';
+  return 'pending';
+}
+
+/** The project's .mcp.json (at the project root) and its servers. */
+export function readProjectMcpJson(config: Pick<Config, 'cwd' | 'projectRoot'>): { file: string; servers: Record<string, McpServerConfig> } {
+  const file = path.join(config.projectRoot ?? config.cwd, '.mcp.json');
+  return { file, servers: readMcpJson(file) };
+}
+
+/** Collect server configs. Later sources win on name clashes: plugins < .mcp.json < settings.
+ *  .mcp.json servers are skipped while the folder is untrusted or the server is not approved. */
 export function gatherServers(config: Config, plugins: PluginDef[]): GatheredServer[] {
   const out = new Map<string, GatheredServer>();
   for (const plugin of plugins ?? []) {
@@ -97,9 +117,10 @@ export function gatherServers(config: Config, plugins: PluginDef[]): GatheredSer
       out.set(key, { name: key, config: expandServer(cfg, vars), source: `plugin:${plugin.name}` });
     }
   }
-  const projectFile = path.join(config.cwd, '.mcp.json');
-  for (const [name, cfg] of Object.entries(readMcpJson(projectFile))) {
+  const projectTrusted = config.trust?.trusted !== false;
+  for (const [name, cfg] of Object.entries(projectTrusted ? readProjectMcpJson(config).servers : {})) {
     if (!cfg || typeof cfg !== 'object') continue;
+    if (projectMcpApproval(config.settings, name) !== 'approved') continue;
     out.set(name, { name, config: expandServer(cfg, {}), source: 'project (.mcp.json)' });
   }
   for (const [name, cfg] of Object.entries(config.settings?.mcpServers ?? {})) {
