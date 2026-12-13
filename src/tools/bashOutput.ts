@@ -51,18 +51,21 @@ export const bashOutputTool: Tool<BashOutputInput> = {
   async call(input): Promise<ToolResult> {
     const shell = getShell(input.bash_id);
     if (!shell) return errorResult(`No background shell with id "${input.bash_id}". ${knownIds()}`);
-    const { text, dropped } = takeUnread(shell);
-    let out = stripAnsi(text);
+    // Compile the filter before taking output, so an invalid one does not consume it.
+    let re: RegExp | undefined;
     if (input.filter) {
-      let re: RegExp;
       try {
         re = new RegExp(String(input.filter));
       } catch (e) {
         return errorResult(`Invalid filter: ${(e as Error).message}`);
       }
+    }
+    const { text, dropped } = takeUnread(shell, !!re);
+    let out = stripAnsi(text);
+    if (re) {
       out = out
         .split(/\r?\n/)
-        .filter((l) => re.test(l))
+        .filter((l) => re!.test(l))
         .join('\n');
     }
     out = truncateMiddle(out.replace(/\s+$/, ''), BASH_MAX_OUTPUT);
