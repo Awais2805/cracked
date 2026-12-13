@@ -1,6 +1,6 @@
 /**
  * Recursive directory walking for Glob, Grep and LS: skips heavy/generated
- * directories and honours simple root-level .gitignore patterns.
+ * directories and honours .gitignore files (the root's and nested ones).
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -21,7 +21,7 @@ export interface WalkEntry {
 
 export interface WalkOptions {
   signal?: AbortSignal;
-  /** honour the root .gitignore (default true) */
+  /** honour .gitignore files at the root and in subdirectories (default true) */
   gitignore?: boolean;
   /** extra directory names to skip (in addition to the defaults) */
   ignoreDirs?: Iterable<string>;
@@ -37,41 +37,89 @@ export interface WalkOptions {
 
 export type IgnoreMatcher = (rel: string, isDir: boolean) => boolean;
 
-/** Build a matcher from the simple patterns in `<root>/.gitignore`. Negations are not supported and are skipped. */
-export function loadGitignore(root: string): IgnoreMatcher | null {
-  let text: string;
-  try {
-    text = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
-  } catch {
-    return null;
-  }
-  const fileMatchers: Array<(p: string) => boolean> = [];
-  const dirMatchers: Array<(p: string) => boolean> = [];
+interface IgnoreRule {
+  negate: boolean;
+  dirOnly: boolean;
+  match: (p: string) => boolean;
+}
+
+/** Rules from one .gitignore file; `base` is its directory relative to the walk root ('' for the root). */
+interface IgnoreRuleSet {
+  base: string;
+  rules: IgnoreRule[];
+}
+
+/** Parse .gitignore text into rules (supports negation, anchoring, directory-only patterns and escapes). */
+function parseGitignore(text: string): IgnoreRule[] {
+  const rules: IgnoreRule[] = [];
   for (const raw of text.split(/\r?\n/)) {
     let line = raw.trim();
-    if (!line || line.startsWith('#') || line.startsWith('!')) continue;
-    if (line.startsWith('\\')) line = line.slice(1);
+    if (!line || line.startsWith('#')) continue;
+    let negate = false;
+    if (line.startsWith('!')) {
+      negate = true;
+      line = line.slice(1);
+    } else if (line.startsWith('\\')) line = line.slice(1);
     const dirOnly = line.endsWith('/');
     if (dirOnly) line = line.replace(/\/+$/, '');
     if (!line) continue;
-    const anchored = line.startsWith('/') || line.slice(0, -1).includes('/');
+    // a slash at the start or in the middle anchors the pattern to the .gitignore's directory
+    const anchored = line.includes('/');
     const body = line.replace(/^\/+/, '');
-    const patterns = anchored ? [body, `${body}/**`] : [`**/${body}`, `**/${body}/**`];
-    let m: (p: string) => boolean;
+    if (!body) continue;
+    let match: (p: string) => boolean;
     try {
-      m = picomatch(patterns, { dot: true });
+      match = picomatch(anchored ? body : `**/${body}`, { dot: true });
     } catch {
       continue;
     }
-    if (dirOnly) dirMatchers.push(m);
-    else fileMatchers.push(m);
+    rules.push({ negate, dirOnly, match });
   }
-  if (fileMatchers.length === 0 && dirMatchers.length === 0) return null;
+  return rules;
+}
+
+function readRuleSet(dir: string, base: string): IgnoreRuleSet | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8');
+  } catch {
+    return null;
+  }
+  const rules = parseGitignore(text);
+  return rules.length ? { base, rules } : null;
+}
+
+/** Decide one path against the rule sets (last match wins); ancestors are not consulted. */
+function matchSets(sets: readonly IgnoreRuleSet[], rel: string, isDir: boolean): boolean {
+  let ignored = false;
+  for (const set of sets) {
+    let sub: string;
+    if (!set.base) sub = rel;
+    else if (rel.startsWith(`${set.base}/`)) sub = rel.slice(set.base.length + 1);
+    else continue;
+    for (const r of set.rules) {
+      if (r.dirOnly && !isDir) continue;
+      if (r.negate !== ignored) continue; // cannot change the outcome
+      if (r.match(sub)) ignored = !r.negate;
+    }
+  }
+  return ignored;
+}
+
+/**
+ * Build a matcher from `<root>/.gitignore`. A path is ignored when it, or any of its parent
+ * directories, is ignored (git cannot re-include a file whose parent directory is excluded).
+ */
+export function loadGitignore(root: string): IgnoreMatcher | null {
+  const set = readRuleSet(root, '');
+  if (!set) return null;
+  const sets = [set];
   return (rel, isDir) => {
-    if (fileMatchers.some((m) => m(rel))) return true;
-    if (isDir) return dirMatchers.some((m) => m(rel));
-    // a file inside an ignored directory
-    return dirMatchers.some((m) => m(rel)) && rel.includes('/');
+    const parts = rel.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      if (matchSets(sets, parts.slice(0, i).join('/'), true)) return true;
+    }
+    return matchSets(sets, rel, isDir);
   };
 }
 
@@ -79,22 +127,27 @@ export function loadGitignore(root: string): IgnoreMatcher | null {
 export async function* walk(root: string, opts: WalkOptions = {}): AsyncGenerator<WalkEntry> {
   const ignored = new Set<string>(opts.useDefaultIgnores === false ? [] : DEFAULT_IGNORED_DIRS);
   for (const d of opts.ignoreDirs ?? []) ignored.add(d);
-  const gi = opts.gitignore === false ? null : loadGitignore(root);
+  const useGi = opts.gitignore !== false;
   const max = opts.maxEntries ?? 200_000;
   let visited = 0;
-  const stack: Array<{ dir: string; rel: string; depth: number }> = [{ dir: root, rel: '', depth: 0 }];
+  type Frame = { dir: string; rel: string; depth: number; sets: IgnoreRuleSet[] };
+  const stack: Frame[] = [{ dir: root, rel: '', depth: 0, sets: [] }];
 
   while (stack.length) {
     if (opts.signal?.aborted) return;
-    const { dir, rel, depth } = stack.pop()!;
+    const { dir, rel, depth, sets: frameSets } = stack.pop()!;
     let entries: fs.Dirent[];
     try {
       entries = await fs.promises.readdir(dir, { withFileTypes: true });
     } catch {
       continue;
     }
+    // ignored ancestors were pruned, so each path only needs checking against the rules in scope
+    const own = useGi ? readRuleSet(dir, rel) : null;
+    const sets = own ? [...frameSets, own] : frameSets;
+    const ignoredPath = (p: string, isDir: boolean) => sets.length > 0 && matchSets(sets, p, isDir);
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    const subdirs: Array<{ dir: string; rel: string; depth: number }> = [];
+    const subdirs: Frame[] = [];
     for (const e of entries) {
       if (++visited > max) return;
       const abs = path.join(dir, e.name);
@@ -106,8 +159,8 @@ export async function* walk(root: string, opts: WalkOptions = {}): AsyncGenerato
           const st = await fs.promises.stat(abs);
           isFile = st.isFile();
           isDir = false; // never descend into symlinked directories (loops)
-          if (st.isDirectory() && opts.includeDirs) {
-            if (!gi || !gi(childRel, true)) yield { abs, rel: childRel, isDir: true };
+          if (st.isDirectory() && opts.includeDirs && !ignored.has(e.name) && !ignoredPath(childRel, true)) {
+            yield { abs, rel: childRel, isDir: true };
           }
         } catch {
           continue;
@@ -115,11 +168,11 @@ export async function* walk(root: string, opts: WalkOptions = {}): AsyncGenerato
       }
       if (isDir) {
         if (ignored.has(e.name)) continue;
-        if (gi && gi(childRel, true)) continue;
+        if (ignoredPath(childRel, true)) continue;
         if (opts.includeDirs) yield { abs, rel: childRel, isDir: true };
-        if (opts.maxDepth === undefined || depth + 1 < opts.maxDepth) subdirs.push({ dir: abs, rel: childRel, depth: depth + 1 });
+        if (opts.maxDepth === undefined || depth + 1 < opts.maxDepth) subdirs.push({ dir: abs, rel: childRel, depth: depth + 1, sets });
       } else if (isFile) {
-        if (gi && gi(childRel, false)) continue;
+        if (ignoredPath(childRel, false)) continue;
         yield { abs, rel: childRel, isDir: false };
       }
     }
