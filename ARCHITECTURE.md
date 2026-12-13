@@ -47,7 +47,7 @@ which the API requires; it is confined to src/api/client.ts.
   (writes synthetic "interrupted" tool_results so the history stays valid), retries with backoff (429/5xx/network), auto-compacts at `autoCompactPct`,
   fires the Stop and UserPromptSubmit hooks, tracks usage and cost, and implements `ToolContext.runSubagent` (subagents = a fresh Agent with the AgentDef system prompt, a filtered tool set, no Task tool, and its own model).
 - `src/core/hooks.ts`: `createHookRunner(getHooks: () => Partial<Record<HookEvent, HookMatcher[]>>, base: {sessionId: string; cwd: string; transcriptPath?: string}): HookRunner`.
-  Each hook gets its JSON payload on stdin. Exit code 2 means block, with stderr as the reason. Exit 0 with JSON stdout `{decision:"block",reason}`, `{hookSpecificOutput:{permissionDecision, additionalContext}}` or `{continue:false}` is honoured.
+  Each hook gets its JSON payload on stdin. Exit code 2 means block, with stderr as the reason. Exit 0 with JSON stdout `{decision:"block",reason}`, `{hookSpecificOutput:{permissionDecision, updatedInput, additionalContext}}`, `{systemMessage}` or `{continue:false, stopReason}` is honoured; `continue:false` sets `HookResult.stop` (end the turn), never `block` (which for Stop hooks means "keep going").
   Matchers are regexes over the tool name (`*` or an empty matcher means all).
 - `src/core/compact.ts`: summarisation via `config.smallModel` and a structured summary prompt (our own wording).
 - `src/core/tokens.ts`: a rough token estimator.

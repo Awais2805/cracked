@@ -1,10 +1,12 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MODELS, modelInfo, resolveModel } from '../api/models.js';
 import type { Config, Effort, McpServerConfig, PermissionMode, Settings } from '../types.js';
 import { crackedHome, defaultStateDir, expandHome, findProjectRoot, keyFilePath } from './paths.js';
-import { loadSettingsDetailed, mergeSettings } from './settings.js';
+import { loadSettingsDetailed } from './settings.js';
+import { projectMcpJsonServers } from './trust.js';
 
 export type OutputFormat = 'text' | 'json' | 'stream-json';
 
@@ -35,6 +37,8 @@ export interface CliOptions {
   cwd?: string;
   /** used by `cracked doctor` / `cracked config`: don't fail when no API key is configured */
   allowMissingKey?: boolean;
+  /** folder trust override (tests); default 'check' looks the project up in the trust store */
+  trust?: boolean | 'check';
 }
 
 export class ConfigError extends Error {
@@ -106,10 +110,36 @@ function readApiUrl(home: string): string {
   return DEFAULT_API_URL;
 }
 
-/** The API key from CRACKED_API_KEY or ~/.config/cracked/key; '' when neither is set. */
-export function readApiKey(): string {
+export const API_KEY_HELPER_TIMEOUT_MS = 10_000;
+
+/** Run the apiKeyHelper command and return its trimmed stdout. Throws a ConfigError on failure. */
+export function runApiKeyHelper(command: string, cwd = process.cwd()): string {
+  let out: string;
+  try {
+    out = execFileSync('sh', ['-c', command], {
+      cwd,
+      encoding: 'utf8',
+      timeout: API_KEY_HELPER_TIMEOUT_MS,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (err: any) {
+    // never echo the helper's output: it may be (part of) the key
+    const why = err?.code === 'ETIMEDOUT' || err?.signal === 'SIGTERM' ? `no answer within ${API_KEY_HELPER_TIMEOUT_MS / 1000}s` : `exit code ${err?.status ?? '?'}`;
+    throw new ConfigError(`apiKeyHelper failed (${why})`);
+  }
+  const key = out.trim();
+  if (!key) throw new ConfigError('apiKeyHelper printed nothing');
+  return key;
+}
+
+/**
+ * The API key: CRACKED_API_KEY, else the output of the apiKeyHelper setting, else
+ * ~/.config/cracked/key; '' when none is set.
+ */
+export function readApiKey(apiKeyHelper?: string, cwd?: string): string {
   const fromEnv = process.env.CRACKED_API_KEY?.trim();
   if (fromEnv) return fromEnv;
+  if (apiKeyHelper?.trim()) return runApiKeyHelper(apiKeyHelper, cwd);
   try {
     return fs.readFileSync(keyFilePath(), 'utf8').trim();
   } catch {
@@ -164,10 +194,7 @@ export async function loadConfig(opts: CliOptions): Promise<Config> {
   const stateDir = defaultStateDir(homeDir);
   fs.mkdirSync(stateDir, { recursive: true });
 
-  const { settings: fileSettings, sources } = loadSettingsDetailed(cwd, stateDir);
-  let settings: Settings = fileSettings;
-
-  // CLI-provided layers (highest precedence)
+  // CLI-provided layer: above every settings file, below managed settings
   const cliLayer: Settings = {};
   if (opts.addDir?.length) {
     cliLayer.permissions = { additionalDirectories: opts.addDir.map((d) => path.resolve(cwd, expandHome(d))) };
@@ -177,12 +204,24 @@ export async function loadConfig(opts: CliOptions): Promise<Config> {
     for (const f of opts.mcpConfig) Object.assign(servers, readMcpConfigFile(f, cwd));
     cliLayer.mcpServers = servers;
   }
-  if (Object.keys(cliLayer).length) settings = mergeSettings(settings, cliLayer);
+  const { settings, sources, trust } = loadSettingsDetailed(cwd, stateDir, {
+    trust: opts.trust ?? 'check',
+    ...(Object.keys(cliLayer).length ? { cliLayer } : {}),
+  });
   if (!settings.permissions) settings.permissions = {};
+  if (!trust.trusted) {
+    const names = Object.keys(projectMcpJsonServers(trust.root));
+    if (names.length) trust.withheld.push(`MCP servers (${names.join(', ')}) from .mcp.json`);
+  }
 
   applySettingsEnv(settings);
 
-  const apiKey = readApiKey();
+  let apiKey = '';
+  try {
+    apiKey = readApiKey(settings.apiKeyHelper, cwd);
+  } catch (err) {
+    if (!opts.allowMissingKey) throw err;
+  }
   if (!apiKey && !opts.allowMissingKey) throw new ConfigError(missingKeyMessage());
 
   const model = resolveModel(opts.model || settings.model || DEFAULT_MODEL_ALIAS);
@@ -191,6 +230,9 @@ export async function loadConfig(opts: CliOptions): Promise<Config> {
 
   let permissionMode: PermissionMode = opts.permissionMode ?? settings.permissions.defaultMode ?? 'default';
   if (opts.dangerouslySkipPermissions) permissionMode = 'bypassPermissions';
+  if (permissionMode === 'bypassPermissions' && settings.permissions.disableBypassPermissionsMode === 'disable') {
+    throw new ConfigError('bypassPermissions mode is disabled by the "permissions.disableBypassPermissionsMode" setting.');
+  }
 
   const systemPromptFile = opts.systemPromptFile
     ? path.resolve(cwd, expandHome(opts.systemPromptFile))
@@ -225,5 +267,6 @@ export async function loadConfig(opts: CliOptions): Promise<Config> {
       ...sources,
       ...(opts.mcpConfig ?? []).map((f) => ({ scope: 'cli' as const, path: path.resolve(cwd, expandHome(f)) })),
     ],
+    trust,
   };
 }

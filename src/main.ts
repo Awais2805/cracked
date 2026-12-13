@@ -1,6 +1,8 @@
 import { parseArgs } from './config/args.js';
 import { ConfigError, loadConfig } from './config/index.js';
 import { mergeHooks, settingsProblems } from './config/settings.js';
+import { settleStartupTrust } from './config/startup.js';
+import { askYesNo } from './config/trust.js';
 import { allCommands, findCommand, parseSlash } from './commands/index.js';
 import { setRuntime, type BackgroundShellInfo } from './commands/runtime.js';
 import { Agent } from './core/agent.js';
@@ -96,8 +98,20 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
     }
     throw err;
   }
-  const printMode = config.printMode;
   for (const p of settingsProblems(config.settingsSources ?? [])) process.stderr.write(`warning: settings: ${p}\n`);
+  // folder trust and .mcp.json approvals: asked on a terminal before the UI starts, refused otherwise
+  try {
+    config = await settleStartupTrust(config, {
+      interactive: !config.printMode && Boolean(process.stdin.isTTY && process.stderr.isTTY),
+      ask: (q) => askYesNo(q),
+      warn: (m) => process.stderr.write(`warning: ${m}\n`),
+      reload: () => loadConfig(opts),
+    });
+  } catch (err: any) {
+    process.stderr.write(`${err?.message ?? err}\n`);
+    return 1;
+  }
+  const printMode = config.printMode;
   if (opts.maxTurns) config.settings.maxTurns = opts.maxTurns;
 
   const debug = (msg: string) => {
@@ -199,14 +213,16 @@ export async function main(argv: string[], extras: MainExtras = {}): Promise<num
   let forkNextResume = Boolean(opts.forkSession && openResumePicker);
 
   // hooks: a stable proxy whose target follows the live session
-  const getHooks = () => mergeHooks(config.settings.hooks, pluginHooks(ext));
+  const getHooks = () => (config.settings.disableAllHooks === true ? {} : mergeHooks(config.settings.hooks, pluginHooks(ext)));
   const makeRunner = (id: string) =>
     createHookRunner(getHooks, { sessionId: id, cwd: config.cwd, transcriptPath: sessions.pathFor(id) });
   let hookRunner = makeRunner(sessionId);
   const hooks: HookRunner = { run: (event: HookEvent, payload: Record<string, any>, target?: string) => hookRunner.run(event, payload, target) };
   const safeHook = async (event: HookEvent, payload: Record<string, any>, runner: HookRunner = hooks): Promise<HookResult> => {
     try {
-      return (await runner.run(event, payload)) ?? {};
+      // SessionStart matchers select on the source, SessionEnd matchers on the reason
+      const target = typeof payload.source === 'string' ? payload.source : typeof payload.reason === 'string' ? payload.reason : undefined;
+      return (await runner.run(event, payload, target)) ?? {};
     } catch (err: any) {
       debug(`${event} hook failed: ${err?.message ?? err}`);
       return {};

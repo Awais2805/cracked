@@ -4,8 +4,9 @@ import type { HookCommand, HookEvent, HookMatcher, HookResult, HookRunner } from
 /**
  * Shell hooks. Each hook command runs via `sh -c` in the session cwd with its JSON payload on stdin.
  *  - exit 2: block; stderr is the reason
- *  - exit 0: stdout may be JSON: {decision:"block"|"approve", reason}, {continue:false, stopReason},
- *    {hookSpecificOutput:{permissionDecision, permissionDecisionReason, additionalContext}}, {additionalContext}
+ *  - exit 0: stdout may be JSON: {decision:"block"|"approve", reason}, {continue:false, stopReason} (stop the
+ *    agent; never the same as block), {systemMessage} (shown to the user),
+ *    {hookSpecificOutput:{permissionDecision, permissionDecisionReason, updatedInput, additionalContext}}, {additionalContext}
  *    Plain (non-JSON) stdout becomes additional context for UserPromptSubmit and SessionStart.
  *  - any other exit: a non-blocking error (reported in HookResult.errors)
  * All hooks matching an event run in parallel and their results are merged.
@@ -134,16 +135,22 @@ export function interpretExecution(event: HookEvent, ex: HookExecution): HookRes
     r.permissionDecision = 'allow';
     if (typeof j.reason === 'string') r.reason = j.reason;
   }
+  // {"continue": false} means "stop the agent", not "block": for a Stop hook, block means "keep
+  // going", so mapping one onto the other would do the opposite of what the hook asked.
   if (j.continue === false) {
-    r.block = true;
-    r.reason = j.stopReason || j.reason || r.reason || `Stopped by ${event} hook`;
+    r.stop = true;
+    r.stopReason = typeof j.stopReason === 'string' && j.stopReason ? j.stopReason : `Stopped by ${event} hook`;
   }
+  if (typeof j.systemMessage === 'string' && j.systemMessage.trim()) r.systemMessage = j.systemMessage.trim();
   const hso = j.hookSpecificOutput && typeof j.hookSpecificOutput === 'object' ? j.hookSpecificOutput : {};
   const pd = hso.permissionDecision;
   if (pd === 'allow' || pd === 'deny' || pd === 'ask') {
     r.permissionDecision = pd;
     const pr = hso.permissionDecisionReason;
     if (typeof pr === 'string' && pr) r.reason = pr;
+  }
+  if (event === 'PreToolUse' && hso.updatedInput && typeof hso.updatedInput === 'object' && !Array.isArray(hso.updatedInput)) {
+    r.updatedInput = hso.updatedInput;
   }
   const ctx = [hso.additionalContext, j.additionalContext].filter((x) => typeof x === 'string' && x.trim());
   if (ctx.length) r.additionalContext = ctx.join('\n');
@@ -157,6 +164,8 @@ export function mergeResults(results: Array<HookResult>): HookResult {
   const reasons: string[] = [];
   const contexts: string[] = [];
   const errors: string[] = [];
+  const stopReasons: string[] = [];
+  const messages: string[] = [];
   // when something blocks or denies, only the blocking reasons explain it (not e.g. an "allow" hook's reason)
   const stops = results.some((r) => r.block || r.permissionDecision === 'deny');
   for (const r of results) {
@@ -164,6 +173,12 @@ export function mergeResults(results: Array<HookResult>): HookResult {
     if (r.reason && (!stops || r.block || r.permissionDecision === 'deny')) reasons.push(r.reason);
     if (r.additionalContext) contexts.push(r.additionalContext);
     if (r.errors) errors.push(...r.errors);
+    if (r.stop) {
+      out.stop = true;
+      if (r.stopReason) stopReasons.push(r.stopReason);
+    }
+    if (r.systemMessage) messages.push(r.systemMessage);
+    if (r.updatedInput) out.updatedInput = { ...(out.updatedInput ?? {}), ...r.updatedInput };
     if (r.permissionDecision && (!out.permissionDecision || DECISION_RANK[r.permissionDecision] > DECISION_RANK[out.permissionDecision])) {
       out.permissionDecision = r.permissionDecision;
     }
@@ -171,6 +186,8 @@ export function mergeResults(results: Array<HookResult>): HookResult {
   if (reasons.length) out.reason = [...new Set(reasons)].join('\n');
   if (contexts.length) out.additionalContext = contexts.join('\n');
   if (errors.length) out.errors = errors;
+  if (stopReasons.length) out.stopReason = [...new Set(stopReasons)].join('\n');
+  if (messages.length) out.systemMessage = messages.join('\n');
   return out;
 }
 

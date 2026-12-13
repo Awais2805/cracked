@@ -52,7 +52,8 @@ describe('hooks', () => {
     expect(stop).toMatchObject({ block: true, reason: 'tests not run' });
 
     const cont = await runner({ Stop: [{ hooks: [{ type: 'command', command: `echo '{"continue":false,"stopReason":"halt"}'` }] }] }).run('Stop', {});
-    expect(cont).toMatchObject({ block: true, reason: 'halt' });
+    expect(cont).toMatchObject({ stop: true, stopReason: 'halt' });
+    expect(cont.block).toBeUndefined();
 
     const ups = await runner({ UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'echo "plain context"' }] }] }).run('UserPromptSubmit', { prompt: 'p' });
     expect(ups.additionalContext).toBe('plain context');

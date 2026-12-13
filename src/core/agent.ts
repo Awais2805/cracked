@@ -342,6 +342,8 @@ export class Agent implements AgentApi {
   /** message count when contextTokens was last measured; -1 = stale */
   private contextMeasuredAt = -1;
   private running = false;
+  /** set by a hook that returned {"continue": false} during tool execution; ends the turn after the batch */
+  private hookStop: { event: HookEvent; reason: string } | undefined;
 
   constructor(opts: AgentOptions, internal: InternalOptions = {}) {
     this.opts = opts;
@@ -440,6 +442,11 @@ export class Agent implements AgentApi {
 
       if (!this.internal.isSubagent) {
         const hr = await this.runHook('UserPromptSubmit', { prompt: promptText }, undefined, emit);
+        if (hr.stop) {
+          emit({ type: 'hook', event: 'UserPromptSubmit', text: hr.stopReason || 'Stopped by a UserPromptSubmit hook.', blocked: true });
+          emit({ type: 'turn_end', stopReason: 'hook_stopped', interrupted: false });
+          return;
+        }
         if (hr.block) {
           const reason = hr.reason || 'Prompt blocked by a UserPromptSubmit hook.';
           emit({ type: 'hook', event: 'UserPromptSubmit', text: reason, blocked: true });
@@ -540,6 +547,12 @@ export class Agent implements AgentApi {
           undefined,
           emit,
         );
+        if (hr.stop) {
+          // {"continue": false} ends the turn even if another hook asked to keep going
+          emit({ type: 'hook', event: stopEvent, text: hr.stopReason || `Stopped by a ${stopEvent} hook.` });
+          emit({ type: 'turn_end', stopReason: 'hook_stopped', interrupted: false });
+          return;
+        }
         if (hr.block && stopContinuations < MAX_STOP_HOOK_CONTINUATIONS && !signal.aborted) {
           stopContinuations++;
           const reason = hr.reason || 'A stop hook asked you to continue.';
@@ -551,9 +564,17 @@ export class Agent implements AgentApi {
         return;
       }
 
+      this.hookStop = undefined;
       const results = await this.executeTools(uses, emit, signal);
       this.append({ role: 'user', content: results });
       if (signal.aborted) return this.endInterrupted(emit, true);
+      if (this.hookStop) {
+        const { event, reason } = this.hookStop;
+        this.hookStop = undefined;
+        emit({ type: 'hook', event, text: reason, blocked: true });
+        emit({ type: 'turn_end', stopReason: 'hook_stopped', interrupted: false });
+        return;
+      }
     }
   }
 
@@ -849,7 +870,7 @@ export class Agent implements AgentApi {
       const names = this.enabledTools().map((t) => t.name).join(', ');
       return { content: `Error: no tool named "${block.name}" is available. Available tools: ${names || '(none)'}`, isError: true };
     }
-    const input = block.input;
+    let input = block.input;
     if (input && typeof input === 'object' && '__parse_error__' in input) {
       return {
         content: `Error: the tool input was not valid JSON (${(input as any).__parse_error__}). The output may have been cut off; retry with a smaller input.`,
@@ -864,19 +885,35 @@ export class Agent implements AgentApi {
     if (vErr) return { content: `Error: ${vErr}`, isError: true };
 
     // read-only agents: enforced here, before hooks and permission modes can allow anything
-    if (this.internal.readOnly && !isReadOnlyCall(tool, input)) {
-      return {
-        content: `${tool.name} was blocked: the ${this.internal.agentType ?? 'current'} agent is read-only and may not modify files or run commands that change anything. Report what should change instead.`,
-        isError: true,
-      };
-    }
+    const readOnlyBlock = (): ToolResult | undefined =>
+      this.internal.readOnly && !isReadOnlyCall(tool, input)
+        ? {
+            content: `${tool.name} was blocked: the ${this.internal.agentType ?? 'current'} agent is read-only and may not modify files or run commands that change anything. Report what should change instead.`,
+            isError: true,
+          }
+        : undefined;
+    const blockedEarly = readOnlyBlock();
+    if (blockedEarly) return blockedEarly;
 
     // PreToolUse hook
     const pre = await this.runHook('PreToolUse', { tool_name: tool.name, tool_input: input }, tool.name, emit);
+    if (pre.stop) {
+      this.hookStop ??= { event: 'PreToolUse', reason: pre.stopReason || 'Stopped by a PreToolUse hook.' };
+      return { content: `The PreToolUse hook stopped the agent: ${this.hookStop.reason}`, isError: true };
+    }
     if (pre.block || pre.permissionDecision === 'deny') {
       const reason = pre.reason || 'Blocked by a PreToolUse hook.';
       emit({ type: 'hook', event: 'PreToolUse', text: `${tool.name}: ${reason}`, blocked: true });
       return { content: `This action was blocked by a PreToolUse hook: ${reason}`, isError: true };
+    }
+    if (pre.updatedInput) {
+      input = { ...(input && typeof input === 'object' ? input : {}), ...pre.updatedInput };
+      const err = validateAgainstSchema(input, tool.inputSchema);
+      const vErr2 = err ?? (await raceAbort(Promise.resolve(tool.validate ? tool.validate(input, ctx) : undefined), signal));
+      if (vErr2) return { content: `Error: the input rewritten by a PreToolUse hook is invalid: ${vErr2}`, isError: true };
+      // the rewritten input is what runs: judge it again (permission rules below also see only the rewrite)
+      const blockedLate = readOnlyBlock();
+      if (blockedLate) return blockedLate;
     }
 
     // permissions: deny rules (and plan mode) always win; otherwise a hook decision overrides the rules
@@ -923,6 +960,7 @@ export class Agent implements AgentApi {
       tool.name,
       emit,
     );
+    if (post.stop) this.hookStop ??= { event: 'PostToolUse', reason: post.stopReason || 'Stopped by a PostToolUse hook.' };
     const notes: string[] = [];
     if (post.additionalContext) notes.push(post.additionalContext);
     if (post.block && post.reason) {
@@ -989,6 +1027,7 @@ export class Agent implements AgentApi {
       return {};
     }
     for (const err of r.errors ?? []) emit({ type: 'hook', event, text: err });
+    if (r.systemMessage) emit({ type: 'hook', event, text: r.systemMessage });
     return r;
   }
 
