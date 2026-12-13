@@ -106,6 +106,9 @@ function plan(input: NotebookEditInput, ctx: ToolContext): Planned | { abs: stri
         if (input.cell_type === 'markdown') {
           delete cell.outputs;
           delete cell.execution_count;
+        } else {
+          // nbformat forbids attachments on code cells; Jupyter rejects such a notebook as invalid.
+          delete cell.attachments;
         }
       }
       if (cell.cell_type === 'code') {
@@ -117,8 +120,13 @@ function plan(input: NotebookEditInput, ctx: ToolContext): Planned | { abs: stri
       return { abs, error: `Unknown edit_mode "${mode}". Use replace, insert or delete.` };
     }
   }
-  const indent = /^\{\n( +)"/.exec(raw)?.[1]?.length ?? 1;
-  const after = JSON.stringify(nb, null, indent) + '\n';
+  // Keep the file's own layout: indentation (spaces, tabs or none), line endings and final newline.
+  const layout = /^\{(\r?\n)([ \t]+)"/.exec(raw);
+  const compact = !layout && !/^\s*\{\s*\r?\n/.test(raw);
+  const eol = layout?.[1] ?? (raw.includes('\r\n') ? '\r\n' : '\n');
+  let after = compact ? JSON.stringify(nb) : JSON.stringify(nb, null, layout?.[2] ?? 1);
+  if (eol === '\r\n') after = after.replace(/\n/g, '\r\n');
+  if (raw === '' || /\r?\n$/.test(raw)) after += eol;
   return { abs, before: raw, after, message };
 }
 
