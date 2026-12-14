@@ -8,6 +8,11 @@ function runner(hooks: Partial<Record<HookEvent, HookMatcher[]>>) {
 }
 
 describe('a09 hooks', () => {
+  it('exports the hook env (plugin root) and project dir to the hook process', async () => {
+    const ex = await execHook({ type: 'command', command: 'printf "%s|%s" "$CLAUDE_PLUGIN_ROOT" "$CLAUDE_PROJECT_DIR"', env: { CLAUDE_PLUGIN_ROOT: '/plug' } }, '{}', tmpdir());
+    expect(ex.stdout).toBe(`/plug|${tmpdir()}`);
+  });
+
   it('a hook that backgrounds a process finishes when the hook exits, not at the timeout', async () => {
     const t = Date.now();
     const ex = await execHook({ type: 'command', command: 'sleep 3 & echo started; exit 0', timeout: 5 }, '{}', tmpdir());

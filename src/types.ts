@@ -76,7 +76,7 @@ export interface AssistantResult {
 
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
 
-export interface HookCommand { type: 'command'; command: string; timeout?: number /* seconds */ }
+export interface HookCommand { type: 'command'; command: string; timeout?: number /* seconds */; /** extra env vars (plugin hooks get their plugin root) */ env?: Record<string, string> }
 export interface HookMatcher { matcher?: string; hooks: HookCommand[] }
 export type HookEvent =
   | 'PreToolUse' | 'PostToolUse' | 'UserPromptSubmit' | 'Stop' | 'SubagentStop'

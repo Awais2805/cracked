@@ -357,7 +357,7 @@ export function pluginHooks(ext: ExtensionRegistry): Partial<Record<HookEvent, H
     .map((p) => {
       const out: Partial<Record<HookEvent, HookMatcher[]>> = {};
       for (const [ev, ms] of Object.entries(p.hooks!) as Array<[HookEvent, HookMatcher[]]>) {
-        out[ev] = ms.map((m) => ({ ...m, hooks: m.hooks.map((h) => ({ ...h, command: expandPluginRoot(h.command, p.root) })) }));
+        out[ev] = ms.map((m) => ({ ...m, hooks: m.hooks.map((h) => ({ ...h, command: expandPluginRoot(h.command, p.root), env: { ...(h.env ?? {}), CLAUDE_PLUGIN_ROOT: p.root, CRACKED_PLUGIN_ROOT: p.root } })) }));
       }
       return out;
     });

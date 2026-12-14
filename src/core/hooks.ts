@@ -61,7 +61,7 @@ export function execHook(cmd: HookCommand, stdin: string, cwd: string, signal?: 
     try {
       child = spawn('sh', ['-c', cmd.command], {
         cwd,
-        env: { ...process.env, CRACKED_PROJECT_DIR: cwd },
+        env: { ...process.env, CRACKED_PROJECT_DIR: cwd, CLAUDE_PROJECT_DIR: cwd, ...(cmd.env ?? {}) },
         stdio: ['pipe', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',
       });

@@ -105,7 +105,7 @@ describe('extension loading', () => {
     const ext = await loadExtensions(f.config);
     const hooks = pluginHooks(ext);
     expect(Object.keys(hooks).sort()).toEqual(['PreToolUse', 'Stop']);
-    expect(hooks.PreToolUse).toEqual([{ matcher: 'Bash', hooks: [{ type: 'command', command: `python3 "${f.kit}/hooks/pre.py"`, timeout: 5 }] }]);
+    expect(hooks.PreToolUse).toEqual([{ matcher: 'Bash', hooks: [{ type: 'command', command: `python3 "${f.kit}/hooks/pre.py"`, timeout: 5, env: { CLAUDE_PLUGIN_ROOT: f.kit, CRACKED_PLUGIN_ROOT: f.kit } }] }]);
     expect(hooks.Stop!.map((m) => m.hooks[0]!.command)).toEqual([`sh ${f.mine}/stop.sh`]); // offplug is disabled
   });
 

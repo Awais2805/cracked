@@ -57,6 +57,8 @@ interface LiveState {
   textCont: boolean;
   thinking: string;
   tools: Array<Extract<Item, { kind: 'tool' }>>;
+  /** The latest retry notice. Shown in place (not appended per attempt) and cleared when output resumes. */
+  retry?: { attempt: number; delayMs: number; error: string };
 }
 
 const EMPTY_LIVE: LiveState = { text: '', textCont: false, thinking: '', tools: [] };
@@ -413,8 +415,7 @@ export function App({ deps, ctl }: { deps: AppDeps; ctl: Controller }) {
             a.sawTextDelta = false;
             a.sawThinkingDelta = false;
             a.dirty = false;
-            setLive((l) => ({ ...l, text: '', thinking: '', textCont: false }));
-            pushStatic({ kind: 'retry', id: newId(), attempt: e.attempt, delayMs: e.delayMs, error: e.error });
+            setLive((l) => ({ ...l, text: '', thinking: '', textCont: false, retry: { attempt: e.attempt, delayMs: e.delayMs, error: e.error } }));
             break;
           case 'notice':
             flushNow();
@@ -1073,8 +1074,21 @@ const LiveRegion = React.memo(function LiveRegion({
       </Box>
     );
   }
+  const retry = live.retry ? (
+    <Box flexDirection="row" marginTop={1}>
+      <Box width={2} flexShrink={0}>
+        <Text>{t.warn(G.retry)}</Text>
+      </Box>
+      <Text>
+        {t.warn(`retrying in ${Math.round(live.retry.delayMs / 100) / 10}s`) +
+          t.faint(` (attempt ${live.retry.attempt}) `) +
+          t.muted(wrap(live.retry.error.replace(/\s+/g, ' '), Math.max(10, body - 30)).slice(0, 2).join('\n'))}
+      </Text>
+    </Box>
+  ) : null;
   return (
     <Box flexDirection="column">
+      {retry}
       {thinking}
       {text}
       {live.tools.map((it) => (
