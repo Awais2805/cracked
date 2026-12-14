@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cracked: the open frontier agent</title>
-<meta name="description" content="cracked is an open-source autonomous agent for the command line. It maps systems, reads and edits code, runs commands and sends out subagents, under rules you set.">
-<meta name="theme-color" content="#08080a">
+<meta name="description" content="cracked is an open-source autonomous agent on an abliterated model, for the command line. You set the only rules. It maps systems, reads and edits code, runs commands and sends out subagents, under rules you set.">
+<meta name="theme-color" content="#f4f0e8">
 <meta property="og:title" content="cracked: the open frontier agent">
 <meta property="og:description" content="An open-source autonomous agent for the command line.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='9' fill='%2308080a'/%3E%3Cpath d='M16 13l-6 7 6 7M24 13l6 7-6 7' stroke='%23f2ead8' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M22 11l-4 18' stroke='%23ff5b1f' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
@@ -14,16 +14,16 @@
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   :root {
-    --bg: #08080a;
-    --bg-2: #0e0e11;
-    --line: rgba(242, 234, 216, .08);
-    --line-2: rgba(242, 234, 216, .15);
-    --text: #f2ead8;
-    --muted: #9a9385;
-    --dim: #5f5b53;
-    --flame: #ff5b1f;
-    --gold: #d4ad62;
-    --ok: #7fd49a;
+    --bg: #f4f0e8;
+    --bg-2: #ffffff;
+    --line: rgba(20, 18, 15, .09);
+    --line-2: rgba(20, 18, 15, .18);
+    --text: #141210;
+    --muted: #625d55;
+    --dim: #9a948a;
+    --flame: #ee5a16;
+    --gold: #8c6a2a;
+    --ok: #2f9e5b;
     --ease: cubic-bezier(.22, 1, .36, 1);
     --display: "Cormorant Garamond", Georgia, serif;
     --sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
@@ -35,11 +35,11 @@
   ::selection { background: var(--flame); color: #fff; }
   a { color: inherit; text-decoration: none; }
   .wrap { width: min(1180px, 90vw); margin: 0 auto; }
-  code { font: .86em var(--mono); background: rgba(242,234,216,.07); padding: .14em .42em; border-radius: 5px; }
+  code { font: .86em var(--mono); background: rgba(20,18,15,.06); padding: .14em .42em; border-radius: 5px; }
 
   /* ── frosted nav ── */
   .nav { position: fixed; inset: 0 0 auto; z-index: 50; height: 56px; display: flex; align-items: center;
-    background: rgba(8,8,10,.62); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
+    background: rgba(244,240,232,.75); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
     border-bottom: 1px solid transparent; transition: border-color .4s; }
   .nav.scrolled { border-bottom-color: var(--line); }
   .nav .wrap { display: flex; align-items: center; justify-content: space-between; }
@@ -49,33 +49,26 @@
   .links-top a { transition: color .25s; }
   .links-top a:hover { color: var(--text); }
   .pill { padding: .42rem .95rem; border-radius: 999px; background: var(--text); color: var(--bg) !important; font-weight: 500; transition: transform .3s var(--ease), background .3s; }
-  .pill:hover { background: #fff; transform: scale(1.04); }
+  .pill:hover { background: #000; transform: scale(1.04); }
 
   /* ── hero ── */
   .hero { position: relative; min-height: 100vh; display: grid; place-items: center; text-align: center; padding: 8rem 0 4rem; overflow: hidden; }
-  .hero::before { content: ""; position: absolute; inset: 0; pointer-events: none;
-    background:
-      radial-gradient(ellipse 50% 40% at 50% 58%, rgba(255,91,31,.20), transparent 70%),
-      radial-gradient(ellipse 60% 50% at 50% 120%, rgba(212,173,98,.10), transparent 70%); }
-  .hero::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .5;
-    background: linear-gradient(var(--line) 1px, transparent 1px) 0 0/80px 80px, linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0/80px 80px;
-    mask-image: radial-gradient(ellipse 60% 55% at 50% 45%, #000 20%, transparent 75%); -webkit-mask-image: radial-gradient(ellipse 60% 55% at 50% 45%, #000 20%, transparent 75%); }
   .hero-in { position: relative; z-index: 2; }
   .eyebrow { display: inline-flex; align-items: center; gap: .6rem; padding: .4rem .95rem .4rem .7rem; border: 1px solid var(--line-2); border-radius: 999px;
-    font: 500 .78rem var(--mono); letter-spacing: .08em; color: var(--muted); background: rgba(255,255,255,.02); margin-bottom: 2.2rem; }
-  .eyebrow .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 12px var(--ok); animation: pulse 2.4s infinite; }
+    font: 500 .78rem var(--mono); letter-spacing: .08em; color: var(--muted); background: #fff; margin-bottom: 2.2rem; }
+  .eyebrow .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: pulse 2.4s infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
   h1 { font: 600 clamp(3.6rem, 11vw, 10.5rem)/.86 var(--display); letter-spacing: -.035em; margin: 0; }
   h1 .l2 { display: block; font-style: italic; font-weight: 500;
-    background: linear-gradient(100deg, var(--gold) 0%, var(--flame) 55%, #ff8a4c 100%); -webkit-background-clip: text; background-clip: text; color: transparent; padding-bottom: .08em; }
+    color: var(--flame); padding-bottom: .08em; }
   .sub { font-size: clamp(1.1rem, 1.6vw, 1.4rem); line-height: 1.5; color: var(--muted); max-width: 40rem; margin: 2rem auto 2.6rem; letter-spacing: -.01em; }
   .sub b { color: var(--text); font-weight: 500; }
   .ctas { display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; }
   .btn { display: inline-flex; align-items: center; gap: .55rem; padding: .95rem 1.6rem; border-radius: 999px; font: 500 .98rem var(--sans);
     transition: transform .35s var(--ease), background .3s, border-color .3s, box-shadow .35s; }
   .btn svg { width: 18px; height: 18px; }
-  .btn.primary { background: var(--flame); color: #fff; box-shadow: 0 10px 40px -10px rgba(255,91,31,.7); }
-  .btn.primary:hover { transform: translateY(-2px) scale(1.02); box-shadow: 0 16px 50px -10px rgba(255,91,31,.85); }
+  .btn.primary { background: var(--text); color: var(--bg); }
+  .btn.primary:hover { transform: translateY(-2px); background: var(--flame); color: #fff; }
   .btn.ghost { border: 1px solid var(--line-2); color: var(--text); }
   .btn.ghost:hover { border-color: var(--text); transform: translateY(-2px); }
   .orrery { position: relative; z-index: 1; width: min(760px, 92vw); margin: 4.5rem auto 0; }
@@ -87,12 +80,27 @@
   .scroll-cue { margin-top: 2.5rem; font: 500 .72rem var(--mono); letter-spacing: .3em; color: var(--dim); text-transform: uppercase; }
 
   /* ── flame band (bold) ── */
-  .band { background: var(--flame); color: #140a05; padding: clamp(5rem, 12vw, 9rem) 0; position: relative; overflow: hidden; }
+  .band { background: var(--flame); color: #fff; padding: clamp(5rem, 12vw, 9rem) 0; position: relative; overflow: hidden; }
   .band::after { content: ""; position: absolute; right: -12vw; top: 50%; width: 46vw; height: 46vw; transform: translateY(-50%); border-radius: 50%;
-    border: 1px solid rgba(20,10,5,.22); box-shadow: 0 0 0 6vw rgba(20,10,5,.04), 0 0 0 12vw rgba(20,10,5,.03); }
+    border: 1px solid rgba(255,255,255,.35); box-shadow: 0 0 0 6vw rgba(255,255,255,.05), 0 0 0 12vw rgba(255,255,255,.04); }
   .band p { position: relative; z-index: 1; font: 600 clamp(2.2rem, 5.4vw, 4.8rem)/1.02 var(--display); letter-spacing: -.025em; margin: 0; max-width: 17ch; }
   .band p em { font-weight: 500; }
   .band .by { position: relative; z-index: 1; margin-top: 2.2rem; font: 500 .8rem var(--mono); letter-spacing: .22em; text-transform: uppercase; opacity: .7; }
+
+  /* ── abliterated ── */
+  .abl { position: relative; overflow: hidden; border-bottom: 1px solid var(--line); }
+  .abl .wrap { position: relative; }
+  .abl h2.big { font-size: clamp(4.5rem, 15vw, 13.5rem); line-height: .82; letter-spacing: -.045em; margin: 1.2rem 0 2rem;
+ color: var(--text); }
+  .abl h2.big i { font-style: normal; color: var(--flame); }
+  .abl .lead { max-width: 44rem; font-size: clamp(1.15rem, 1.7vw, 1.5rem); }
+  .abl .lead b, .sub b.hl { color: var(--flame); font-weight: 600; }
+  .tri { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; margin-top: 4rem; background: var(--line); border: 1px solid var(--line); border-radius: 22px; overflow: hidden; }
+  .tri > div { background: var(--bg-2); padding: 2.2rem 2rem; }
+  .tri .n { font: 500 .75rem var(--mono); color: var(--flame); letter-spacing: .2em; }
+  .tri h3 { font: 600 2rem/1.05 var(--display); letter-spacing: -.02em; margin: 1rem 0 .6rem; }
+  .tri p { margin: 0; color: var(--muted); }
+  @media (max-width: 860px) { .tri { grid-template-columns: 1fr; } }
 
   /* ── sections ── */
   section { padding: clamp(6rem, 12vw, 10rem) 0; }
@@ -106,9 +114,9 @@
   .open { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(3rem, 6vw, 6rem); align-items: center; }
   .stack { display: grid; gap: .9rem; }
   .row { display: flex; align-items: center; gap: 1.2rem; padding: 1.35rem 1.5rem; border-radius: 18px; border: 1px solid var(--line);
-    background: linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,.01)); transition: transform .45s var(--ease), border-color .3s, background .3s; }
-  .row:hover { transform: translateX(6px); border-color: rgba(255,91,31,.45); background: rgba(255,91,31,.05); }
-  .row .ic { width: 42px; height: 42px; flex: none; border-radius: 12px; display: grid; place-items: center; background: rgba(242,234,216,.06); color: var(--gold); }
+    background: var(--bg-2); transition: transform .45s var(--ease), border-color .3s, background .3s; }
+  .row:hover { transform: translateX(6px); border-color: var(--text); }
+  .row .ic { width: 42px; height: 42px; flex: none; border-radius: 12px; display: grid; place-items: center; background: var(--bg); color: var(--text); }
   .row .ic svg { width: 20px; height: 20px; }
   .row b { font-weight: 500; display: block; }
   .row small { color: var(--muted); font-size: .88rem; }
@@ -119,19 +127,21 @@
   .bento { display: grid; grid-template-columns: repeat(6, 1fr); gap: 1rem; margin-top: 4rem; }
   .tile { grid-column: span 2; position: relative; overflow: hidden; border-radius: 26px; padding: 2.2rem; min-height: 290px; display: flex; flex-direction: column;
     background: var(--bg-2); border: 1px solid var(--line); transition: transform .6s var(--ease), border-color .4s; }
-  .tile:hover { transform: translateY(-4px); border-color: var(--line-2); }
+  .tile:hover { transform: translateY(-4px); box-shadow: 0 30px 60px -30px rgba(20,18,15,.25); }
   .tile.wide { grid-column: span 3; }
-  .tile.hero-tile { grid-column: span 4; background: radial-gradient(ellipse 70% 90% at 100% 100%, rgba(255,91,31,.22), transparent 60%), var(--bg-2); }
+  .tile.hero-tile { grid-column: span 4; background: var(--text); color: var(--bg); border-color: var(--text); }
+  .tile.hero-tile p { color: #b8b2a6; } .tile.hero-tile .k { color: #8a847a; }
   .tile .k { font: 500 .72rem var(--mono); letter-spacing: .22em; color: var(--dim); text-transform: uppercase; }
   .tile h3 { font: 600 clamp(1.8rem, 2.6vw, 2.5rem)/1 var(--display); letter-spacing: -.02em; margin: auto 0 .8rem; }
   .tile p { margin: 0; color: var(--muted); font-size: 1rem; max-width: 32rem; }
   .tile .glyph { position: absolute; top: 1.8rem; right: 1.8rem; width: 46px; height: 46px; color: var(--gold); opacity: .9; }
-  .tile.hero-tile .glyph { width: 140px; height: 140px; top: 1.4rem; right: 1.4rem; color: var(--flame); opacity: .75; }
+  .tile.hero-tile .glyph { width: 140px; height: 140px; top: 1.4rem; right: 1.4rem; color: var(--flame); opacity: 1; }
 
   /* terminal */
   .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 1.4rem; margin-top: 4rem; align-items: stretch; }
-  .term { border-radius: 18px; overflow: hidden; background: #050506; border: 1px solid var(--line-2);
-    box-shadow: 0 40px 80px -40px rgba(0,0,0,.9), 0 0 0 1px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.04); }
+  .term { --line: rgba(255,255,255,.08); --line-2: rgba(255,255,255,.12); --dim: #6f6a61; --muted: #a8a194; --text: #f2ead8; --gold: #d4ad62; --ok: #7fd49a; --flame: #ff6a2b;
+    border-radius: 18px; overflow: hidden; background: #050506; border: 1px solid var(--line-2);
+    box-shadow: 0 50px 90px -40px rgba(20,18,15,.45), inset 0 1px 0 rgba(255,255,255,.05); }
   .term .head { display: flex; align-items: center; gap: .9rem; padding: .85rem 1.1rem; border-bottom: 1px solid var(--line); font: .76rem var(--mono); color: var(--dim); }
   .lights { display: flex; gap: 7px; } .lights i { width: 11px; height: 11px; border-radius: 50%; background: #2a2a2e; }
   .lights i:nth-child(1) { background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
@@ -150,11 +160,11 @@
   .contact { display: grid; grid-template-columns: .9fr 1.1fr; gap: clamp(3rem, 6vw, 6rem); align-items: start; }
   form { display: grid; gap: 1rem; padding: 2.2rem; border-radius: 26px; border: 1px solid var(--line); background: var(--bg-2); }
   .field { position: relative; }
-  .field input, .field textarea { width: 100%; font: 1rem var(--sans); color: var(--text); background: rgba(255,255,255,.03); border: 1px solid var(--line-2);
+  .field input, .field textarea { width: 100%; font: 1rem var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--line-2);
     border-radius: 14px; padding: 1.45rem 1rem .6rem; outline: none; transition: border-color .25s, box-shadow .25s, background .25s; }
   .field textarea { min-height: 150px; resize: vertical; }
   .field label { position: absolute; left: 1rem; top: 1.05rem; color: var(--dim); font-size: 1rem; pointer-events: none; transition: all .25s var(--ease); }
-  .field input:focus, .field textarea:focus { border-color: var(--flame); box-shadow: 0 0 0 4px rgba(255,91,31,.15); background: rgba(255,255,255,.05); }
+  .field input:focus, .field textarea:focus { border-color: var(--flame); box-shadow: 0 0 0 4px rgba(238,90,22,.14); background: #fff; }
   .field input:focus + label, .field input:not(:placeholder-shown) + label,
   .field textarea:focus + label, .field textarea:not(:placeholder-shown) + label { top: .5rem; font-size: .72rem; color: var(--muted); letter-spacing: .04em; }
   form .btn { justify-self: start; border: 0; cursor: pointer; }
@@ -198,6 +208,7 @@
       cracked
     </a>
     <div class="links-top">
+      <a href="#model">Model</a>
       <a href="#open">Open source</a>
       <a href="#capabilities">Capabilities</a>
       <a href="#access">Install</a>
@@ -212,7 +223,7 @@
     <div class="wrap hero-in">
       <div class="eyebrow reveal"><span class="dot"></span>Open source · v0.1.0</div>
       <h1 class="reveal d1">A new age<span class="l2">at the edge.</span></h1>
-      <p class="sub reveal d2">cracked is an <b>open-source autonomous agent</b> for the command line. It maps your systems, reads and edits code, runs commands and sends out subagents, <b>under rules you set.</b></p>
+      <p class="sub reveal d2">cracked is an <b>open-source autonomous agent</b> running on an <b class="hl">abliterated model</b>. It maps your systems, reads and edits code, runs commands and sends out subagents. <b>No imposed limits. You set the only rules.</b></p>
       <div class="ctas reveal d3">
         <a class="btn primary" href="#access">Get started</a>
         <a class="btn ghost" href="https://github.com/Awais2805/cracked">
@@ -225,12 +236,12 @@
       <div class="orrery reveal d3" aria-hidden="true">
         <svg viewBox="0 0 600 600" fill="none">
           <defs>
-            <radialGradient id="core" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#ff5b1f" stop-opacity=".45"/><stop offset="1" stop-color="#ff5b1f" stop-opacity="0"/></radialGradient>
-            <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff5b1f" stop-opacity="0"/><stop offset="1" stop-color="#ff5b1f" stop-opacity=".6"/></linearGradient>
-            <linearGradient id="goldline" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d4ad62"/><stop offset="1" stop-color="#ff5b1f"/></linearGradient>
+            <radialGradient id="core" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#ee5a16" stop-opacity=".45"/><stop offset="1" stop-color="#ee5a16" stop-opacity="0"/></radialGradient>
+            <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ee5a16" stop-opacity="0"/><stop offset="1" stop-color="#ee5a16" stop-opacity=".6"/></linearGradient>
+            <linearGradient id="goldline" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8c6a2a"/><stop offset="1" stop-color="#ee5a16"/></linearGradient>
           </defs>
-          <circle cx="300" cy="300" r="170" fill="url(#core)"/>
-          <g stroke="#f2ead8">
+          
+          <g stroke="#141210">
             <circle cx="300" cy="300" r="280" stroke-opacity=".35"/>
             <circle cx="300" cy="300" r="226" stroke-opacity=".12"/>
             <circle cx="300" cy="300" r="150" stroke-opacity=".22"/>
@@ -241,21 +252,21 @@
           </g>
           <g class="rot-r"><rect x="150" y="150" width="300" height="300" transform="rotate(45 300 300)" stroke="url(#goldline)" stroke-opacity=".55"/></g>
           <g class="rot">
-            <circle cx="300" cy="300" r="254" stroke="#d4ad62" stroke-opacity=".7" stroke-dasharray="1 9"/>
-            <path d="M300 34v16M300 550v16M34 300h16M550 300h16" stroke="#d4ad62"/>
-            <g font-family="JetBrains Mono, monospace" font-size="10" fill="#d4ad62" letter-spacing="2.5">
+            <circle cx="300" cy="300" r="254" stroke="#8c6a2a" stroke-opacity=".7" stroke-dasharray="1 9"/>
+            <path d="M300 34v16M300 550v16M34 300h16M550 300h16" stroke="#8c6a2a"/>
+            <g font-family="JetBrains Mono, monospace" font-size="10" fill="#8c6a2a" letter-spacing="2.5">
               <text x="308" y="62">N 000</text><text x="508" y="294">090</text><text x="262" y="548">180</text><text x="62" y="294">270</text>
             </g>
           </g>
-          <g class="rot-r"><path d="M300 150a150 150 0 0 1 130 75" stroke="#ff5b1f" stroke-width="2"/><path d="M170 375a150 150 0 0 1-20-75" stroke="#f2ead8" stroke-opacity=".5" stroke-width="2"/></g>
-          <g class="sweep"><path d="M300 300 L580 300 A280 280 0 0 0 542 160 Z" fill="url(#beam)" opacity=".38"/></g>
-          <g fill="#ff5b1f"><circle cx="438" cy="190" r="4"/><circle cx="182" cy="438" r="3"/><circle cx="476" cy="396" r="3"/></g>
-          <circle cx="438" cy="190" r="13" stroke="#ff5b1f" stroke-opacity=".6"/>
-          <g font-family="JetBrains Mono, monospace" font-size="10" fill="#9a9385" letter-spacing="1.5">
+          <g class="rot-r"><path d="M300 150a150 150 0 0 1 130 75" stroke="#ee5a16" stroke-width="2"/><path d="M170 375a150 150 0 0 1-20-75" stroke="#141210" stroke-opacity=".5" stroke-width="2"/></g>
+          <g class="sweep"><path d="M300 300 L580 300 A280 280 0 0 0 542 160 Z" fill="url(#beam)" opacity=".18"/></g>
+          <g fill="#ee5a16"><circle cx="438" cy="190" r="4"/><circle cx="182" cy="438" r="3"/><circle cx="476" cy="396" r="3"/></g>
+          <circle cx="438" cy="190" r="13" stroke="#ee5a16" stroke-opacity=".6"/>
+          <g font-family="JetBrains Mono, monospace" font-size="10" fill="#625d55" letter-spacing="1.5">
             <text x="456" y="184">read()</text><text x="106" y="446">run()</text><text x="486" y="402">edit()</text>
           </g>
-          <g stroke="#f2ead8" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"><path d="M278 268l-32 32 32 32"/><path d="M322 268l32 32-32 32"/></g>
-          <path d="M312 256l-24 88" stroke="#ff5b1f" stroke-width="4.5" stroke-linecap="round"/>
+          <g stroke="#141210" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"><path d="M278 268l-32 32 32 32"/><path d="M322 268l32 32-32 32"/></g>
+          <path d="M312 256l-24 88" stroke="#ee5a16" stroke-width="4.5" stroke-linecap="round"/>
         </svg>
       </div>
       <div class="scroll-cue">Scroll</div>
@@ -268,6 +279,19 @@
       <div class="by reveal d1">cracked · the open frontier</div>
     </div>
   </div>
+
+  <section class="abl" id="model">
+    <div class="wrap">
+      <div class="label reveal">The model</div>
+      <h2 class="big reveal d1">Abliterated<i>.</i></h2>
+      <p class="lead reveal d2">At the core of cracked is an <b>abliterated model</b>, with its built-in refusals stripped out. Nobody else's guardrails sit between you and the work. The agent answers to one set of rules: <b>yours.</b></p>
+      <div class="tri">
+        <div class="reveal"><span class="n">01</span><h3>No borrowed limits.</h3><p>No vendor policy deciding what you may ask or build.</p></div>
+        <div class="reveal d1"><span class="n">02</span><h3>Your rules only.</h3><p>Allow, ask and deny rules, hooks and plan mode, all written by you, all in plain files.</p></div>
+        <div class="reveal d2"><span class="n">03</span><h3>Full accountability.</h3><p>Open code, so the only behaviour is the behaviour you can read and change.</p></div>
+      </div>
+    </div>
+  </section>
 
   <section id="open">
     <div class="wrap open">
@@ -289,7 +313,7 @@
     <div class="wrap">
       <div class="center reveal">
         <div class="label">Capabilities</div>
-        <h2>Built for <em>autonomy.</em><br>Held to your rules.</h2>
+        <h2>Built for <em>autonomy.</em><br>Your rules. Only yours.</h2>
         <p class="lead">It plans, acts and checks its own work, and stops to ask before anything it can't take back.</p>
       </div>
       <div class="bento">
@@ -301,9 +325,9 @@
         </article>
         <article class="tile reveal d1">
           <svg class="glyph" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M16 3l11 4v9c0 7-5 11-11 13C10 27 5 23 5 16V7z"/><path d="M11 16l4 4 7-8"/></svg>
-          <div class="k">02 · Trust</div>
-          <h3>Permission first.</h3>
-          <p>Allow, ask and deny rules, plan mode, and a trust gate on every new project.</p>
+          <div class="k">02 · Your rules</div>
+          <h3>You set the limits.</h3>
+          <p>Allow, ask and deny rules, plan mode and a trust gate. No one else's.</p>
         </article>
         <article class="tile reveal">
           <svg class="glyph" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M3 16h6l3-8 6 16 3-8h8"/></svg>
@@ -405,7 +429,7 @@
 
 <footer>
   <div class="wrap">
-    <span class="motto">The frontier is open.</span>
+    <span class="motto">Abliterated. Your rules only.</span>
     <span>cracked · open source · <a href="https://github.com/Awais2805/cracked">github.com/Awais2805/cracked</a> · <span id="year">2026</span></span>
   </div>
 </footer>
