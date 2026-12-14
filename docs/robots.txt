@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://awais2805.github.io/cracked/sitemap.xml
