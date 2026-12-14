@@ -3,384 +3,403 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cracked: an open-source autonomous agent for the command line</title>
-<meta name="description" content="cracked is an open-source autonomous agent for the command line. It reads code, runs commands, delegates to subagents and keeps going until the work is done.">
-<meta name="theme-color" content="#0a0b0d">
+<title>cracked: the open frontier agent</title>
+<meta name="description" content="cracked is an open-source autonomous agent for the command line. It maps systems, reads and edits code, runs commands and sends out subagents, under rules you set.">
+<meta name="theme-color" content="#08080a">
+<meta property="og:title" content="cracked: the open frontier agent">
+<meta property="og:description" content="An open-source autonomous agent for the command line.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='9' fill='%2308080a'/%3E%3Cpath d='M16 13l-6 7 6 7M24 13l6 7-6 7' stroke='%23f2ead8' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M22 11l-4 18' stroke='%23ff5b1f' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   :root {
-    --bg: #0a0b0d;
-    --bg-2: #101216;
-    --panel: #121419;
-    --line: rgba(232, 222, 200, .09);
-    --line-2: rgba(232, 222, 200, .16);
-    --text: #e8dec8;
-    --muted: #8f897c;
-    --dim: #5d5a53;
-    --signal: #e5402f;
-    --brass: #c9a45c;
-    --ok: #7fbf8e;
-    --display: "Cormorant Garamond", "EB Garamond", Georgia, serif;
-    --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-    --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+    --bg: #08080a;
+    --bg-2: #0e0e11;
+    --line: rgba(242, 234, 216, .08);
+    --line-2: rgba(242, 234, 216, .15);
+    --text: #f2ead8;
+    --muted: #9a9385;
+    --dim: #5f5b53;
+    --flame: #ff5b1f;
+    --gold: #d4ad62;
+    --ok: #7fd49a;
+    --ease: cubic-bezier(.22, 1, .36, 1);
+    --display: "Cormorant Garamond", Georgia, serif;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   }
   * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; background: var(--bg); }
-  body { margin: 0; color: var(--text); font: 400 1.05rem/1.65 var(--sans); background: var(--bg); overflow-x: hidden; }
-  /* measured grid + vignette */
-  body::before {
-    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+  html { scroll-behavior: smooth; background: var(--bg); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  body { margin: 0; color: var(--text); font: 400 1.0625rem/1.6 var(--sans); letter-spacing: -.005em; background: var(--bg); overflow-x: hidden; }
+  ::selection { background: var(--flame); color: #fff; }
+  a { color: inherit; text-decoration: none; }
+  .wrap { width: min(1180px, 90vw); margin: 0 auto; }
+  code { font: .86em var(--mono); background: rgba(242,234,216,.07); padding: .14em .42em; border-radius: 5px; }
+
+  /* ── frosted nav ── */
+  .nav { position: fixed; inset: 0 0 auto; z-index: 50; height: 56px; display: flex; align-items: center;
+    background: rgba(8,8,10,.62); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
+    border-bottom: 1px solid transparent; transition: border-color .4s; }
+  .nav.scrolled { border-bottom-color: var(--line); }
+  .nav .wrap { display: flex; align-items: center; justify-content: space-between; }
+  .mark { display: flex; align-items: center; gap: .6rem; font: 600 1.02rem var(--mono); letter-spacing: -.01em; }
+  .mark svg { width: 24px; height: 24px; }
+  .links-top { display: flex; align-items: center; gap: 2.2rem; font-size: .84rem; color: var(--muted); }
+  .links-top a { transition: color .25s; }
+  .links-top a:hover { color: var(--text); }
+  .pill { padding: .42rem .95rem; border-radius: 999px; background: var(--text); color: var(--bg) !important; font-weight: 500; transition: transform .3s var(--ease), background .3s; }
+  .pill:hover { background: #fff; transform: scale(1.04); }
+
+  /* ── hero ── */
+  .hero { position: relative; min-height: 100vh; display: grid; place-items: center; text-align: center; padding: 8rem 0 4rem; overflow: hidden; }
+  .hero::before { content: ""; position: absolute; inset: 0; pointer-events: none;
     background:
-      radial-gradient(ellipse 80% 60% at 70% 10%, rgba(229,64,47,.10), transparent 60%),
-      radial-gradient(ellipse 70% 50% at 10% 90%, rgba(201,164,92,.07), transparent 60%),
-      linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 72px 72px,
-      linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / 72px 72px;
-    mask-image: radial-gradient(ellipse 90% 80% at 50% 30%, #000 40%, transparent 100%);
-  }
-  body::after { /* faint scanlines */
-    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0; opacity: .25;
-    background: repeating-linear-gradient(0deg, rgba(0,0,0,.25) 0 1px, transparent 1px 3px);
-  }
-  header, main, footer { position: relative; z-index: 1; }
-  a { color: var(--text); text-decoration-color: var(--dim); text-underline-offset: 3px; }
-  a:hover { color: var(--signal); }
-  .wrap { width: min(1140px, 92vw); margin: 0 auto; }
-  .mono { font-family: var(--mono); }
-
-  /* status strip */
-  .strip { border-bottom: 1px solid var(--line); font: 500 .72rem var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
-  .strip .wrap { display: flex; justify-content: space-between; gap: 1rem; padding: .55rem 0; }
-  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 10px var(--ok); margin-right: .5rem; animation: pulse 2.4s infinite; vertical-align: 1px; }
+      radial-gradient(ellipse 50% 40% at 50% 58%, rgba(255,91,31,.20), transparent 70%),
+      radial-gradient(ellipse 60% 50% at 50% 120%, rgba(212,173,98,.10), transparent 70%); }
+  .hero::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .5;
+    background: linear-gradient(var(--line) 1px, transparent 1px) 0 0/80px 80px, linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0/80px 80px;
+    mask-image: radial-gradient(ellipse 60% 55% at 50% 45%, #000 20%, transparent 75%); -webkit-mask-image: radial-gradient(ellipse 60% 55% at 50% 45%, #000 20%, transparent 75%); }
+  .hero-in { position: relative; z-index: 2; }
+  .eyebrow { display: inline-flex; align-items: center; gap: .6rem; padding: .4rem .95rem .4rem .7rem; border: 1px solid var(--line-2); border-radius: 999px;
+    font: 500 .78rem var(--mono); letter-spacing: .08em; color: var(--muted); background: rgba(255,255,255,.02); margin-bottom: 2.2rem; }
+  .eyebrow .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 12px var(--ok); animation: pulse 2.4s infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
-
-  .bar { display: flex; align-items: center; justify-content: space-between; padding: 1.3rem 0; }
-  .mark { display: flex; align-items: center; gap: .65rem; text-decoration: none; font: 600 1.15rem var(--mono); letter-spacing: .02em; }
-  .mark svg { width: 28px; height: 28px; }
-  .nav { display: flex; gap: 2rem; font: 500 .78rem var(--mono); letter-spacing: .16em; text-transform: uppercase; }
-  .nav a { color: var(--muted); text-decoration: none; }
-  .nav a:hover { color: var(--text); }
-
-  /* hero */
-  .hero { display: grid; grid-template-columns: 1.1fr .9fr; gap: 3rem; align-items: center; padding: 6rem 0 5rem; }
-  .kicker { font: 500 .78rem var(--mono); letter-spacing: .28em; text-transform: uppercase; color: var(--brass); margin: 0 0 1.6rem; display: flex; align-items: center; gap: .8rem; }
-  .kicker::before { content: ""; width: 36px; height: 1px; background: var(--brass); }
-  h1 { font: 500 clamp(3.2rem, 7.4vw, 6rem)/.95 var(--display); margin: 0 0 1.6rem; letter-spacing: -.015em; }
-  h1 em { font-style: italic; color: var(--signal); }
-  .lede { font-size: 1.18rem; color: var(--muted); max-width: 33rem; margin: 0 0 2.4rem; }
-  .lede b { color: var(--text); font-weight: 500; }
-  .ctas { display: flex; gap: .9rem; flex-wrap: wrap; }
-  .btn { display: inline-flex; align-items: center; gap: .6rem; padding: .9rem 1.4rem; text-decoration: none; font: 500 .82rem var(--mono); letter-spacing: .12em; text-transform: uppercase; border: 1px solid var(--line-2); transition: all .2s; }
-  .btn.primary { background: var(--text); color: var(--bg); border-color: var(--text); }
-  .btn.primary:hover { background: var(--signal); border-color: var(--signal); color: #fff; }
-  .btn.ghost:hover { border-color: var(--text); color: var(--text); }
-  .btn svg { width: 16px; height: 16px; }
-
-  .instrument { position: relative; aspect-ratio: 1; }
-  .instrument svg { width: 100%; height: 100%; display: block; }
-  .spin { transform-origin: 200px 200px; animation: spin 90s linear infinite; }
-  .spin-r { transform-origin: 200px 200px; animation: spin 140s linear infinite reverse; }
+  h1 { font: 600 clamp(3.6rem, 11vw, 10.5rem)/.86 var(--display); letter-spacing: -.035em; margin: 0; }
+  h1 .l2 { display: block; font-style: italic; font-weight: 500;
+    background: linear-gradient(100deg, var(--gold) 0%, var(--flame) 55%, #ff8a4c 100%); -webkit-background-clip: text; background-clip: text; color: transparent; padding-bottom: .08em; }
+  .sub { font-size: clamp(1.1rem, 1.6vw, 1.4rem); line-height: 1.5; color: var(--muted); max-width: 40rem; margin: 2rem auto 2.6rem; letter-spacing: -.01em; }
+  .sub b { color: var(--text); font-weight: 500; }
+  .ctas { display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; }
+  .btn { display: inline-flex; align-items: center; gap: .55rem; padding: .95rem 1.6rem; border-radius: 999px; font: 500 .98rem var(--sans);
+    transition: transform .35s var(--ease), background .3s, border-color .3s, box-shadow .35s; }
+  .btn svg { width: 18px; height: 18px; }
+  .btn.primary { background: var(--flame); color: #fff; box-shadow: 0 10px 40px -10px rgba(255,91,31,.7); }
+  .btn.primary:hover { transform: translateY(-2px) scale(1.02); box-shadow: 0 16px 50px -10px rgba(255,91,31,.85); }
+  .btn.ghost { border: 1px solid var(--line-2); color: var(--text); }
+  .btn.ghost:hover { border-color: var(--text); transform: translateY(-2px); }
+  .orrery { position: relative; z-index: 1; width: min(760px, 92vw); margin: 4.5rem auto 0; }
+  .orrery svg { width: 100%; height: auto; display: block; }
+  .rot { transform-origin: 300px 300px; animation: spin 120s linear infinite; }
+  .rot-r { transform-origin: 300px 300px; animation: spin 180s linear infinite reverse; }
+  .sweep { transform-origin: 300px 300px; animation: spin 8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .sweep { transform-origin: 200px 200px; animation: spin 7s linear infinite; }
+  .scroll-cue { margin-top: 2.5rem; font: 500 .72rem var(--mono); letter-spacing: .3em; color: var(--dim); text-transform: uppercase; }
 
-  /* manifesto */
-  .manifesto { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 4.5rem 0; }
-  .manifesto p { font: 500 clamp(1.6rem, 3.2vw, 2.5rem)/1.25 var(--display); margin: 0 auto; max-width: 52rem; text-align: center; }
-  .manifesto em { color: var(--brass); }
+  /* ── flame band (bold) ── */
+  .band { background: var(--flame); color: #140a05; padding: clamp(5rem, 12vw, 9rem) 0; position: relative; overflow: hidden; }
+  .band::after { content: ""; position: absolute; right: -12vw; top: 50%; width: 46vw; height: 46vw; transform: translateY(-50%); border-radius: 50%;
+    border: 1px solid rgba(20,10,5,.22); box-shadow: 0 0 0 6vw rgba(20,10,5,.04), 0 0 0 12vw rgba(20,10,5,.03); }
+  .band p { position: relative; z-index: 1; font: 600 clamp(2.2rem, 5.4vw, 4.8rem)/1.02 var(--display); letter-spacing: -.025em; margin: 0; max-width: 17ch; }
+  .band p em { font-weight: 500; }
+  .band .by { position: relative; z-index: 1; margin-top: 2.2rem; font: 500 .8rem var(--mono); letter-spacing: .22em; text-transform: uppercase; opacity: .7; }
 
-  section { padding: 6rem 0; }
-  .label { font: 500 .75rem var(--mono); letter-spacing: .26em; text-transform: uppercase; color: var(--signal); }
-  .label span { color: var(--dim); }
-  h2 { font: 500 clamp(2.2rem, 4.4vw, 3.4rem)/1.05 var(--display); margin: .7rem 0 1.1rem; letter-spacing: -.01em; }
-  h2 em { color: var(--brass); }
-  .intro { color: var(--muted); max-width: 38rem; font-size: 1.1rem; }
+  /* ── sections ── */
+  section { padding: clamp(6rem, 12vw, 10rem) 0; }
+  .label { font: 500 .78rem var(--mono); letter-spacing: .24em; text-transform: uppercase; color: var(--flame); }
+  h2 { font: 600 clamp(2.6rem, 6vw, 5.2rem)/.96 var(--display); letter-spacing: -.03em; margin: 1rem 0 1.4rem; }
+  h2 em { font-weight: 500; color: var(--gold); }
+  .lead { color: var(--muted); font-size: clamp(1.08rem, 1.4vw, 1.3rem); line-height: 1.55; max-width: 36rem; letter-spacing: -.01em; }
+  .center { text-align: center; } .center .lead { margin: 0 auto; }
 
-  /* open source */
-  .oss { display: grid; grid-template-columns: .95fr 1.05fr; gap: 4rem; align-items: start; }
-  .ledger { border: 1px solid var(--line-2); background: linear-gradient(180deg, rgba(255,255,255,.02), transparent); }
-  .ledger a { display: grid; grid-template-columns: 2.2rem 1fr auto; gap: 1rem; align-items: center; padding: 1.15rem 1.3rem; text-decoration: none; border-bottom: 1px solid var(--line); transition: background .2s; }
-  .ledger a:last-child { border-bottom: 0; }
-  .ledger a:hover { background: rgba(229,64,47,.06); }
-  .ledger .i { font: .75rem var(--mono); color: var(--dim); }
-  .ledger .t { font-weight: 500; }
-  .ledger .d { font: .78rem var(--mono); color: var(--muted); }
-  .ledger a:hover .t { color: var(--signal); }
+  /* open */
+  .open { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(3rem, 6vw, 6rem); align-items: center; }
+  .stack { display: grid; gap: .9rem; }
+  .row { display: flex; align-items: center; gap: 1.2rem; padding: 1.35rem 1.5rem; border-radius: 18px; border: 1px solid var(--line);
+    background: linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,.01)); transition: transform .45s var(--ease), border-color .3s, background .3s; }
+  .row:hover { transform: translateX(6px); border-color: rgba(255,91,31,.45); background: rgba(255,91,31,.05); }
+  .row .ic { width: 42px; height: 42px; flex: none; border-radius: 12px; display: grid; place-items: center; background: rgba(242,234,216,.06); color: var(--gold); }
+  .row .ic svg { width: 20px; height: 20px; }
+  .row b { font-weight: 500; display: block; }
+  .row small { color: var(--muted); font-size: .88rem; }
+  .row .ar { margin-left: auto; color: var(--dim); transition: color .3s, transform .45s var(--ease); }
+  .row:hover .ar { color: var(--flame); transform: translate(3px,-3px); }
 
-  /* capabilities */
-  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); margin-top: 3rem; }
-  .card { background: var(--bg); padding: 2rem 1.8rem 2.3rem; position: relative; transition: background .25s; }
-  .card:hover { background: var(--bg-2); }
-  .card::after { content: ""; position: absolute; left: 0; top: 0; height: 2px; width: 0; background: var(--signal); transition: width .35s; }
-  .card:hover::after { width: 100%; }
-  .card .n { font: .72rem var(--mono); color: var(--dim); letter-spacing: .2em; margin-top: 1.4rem; }
-  .card h3 { font: 500 1.7rem/1.1 var(--display); margin: 1.1rem 0 .7rem; }
-  .card p { margin: 0; color: var(--muted); font-size: .98rem; }
-  .card svg { width: 30px; height: 30px; color: var(--brass); }
-  code { font: .86em var(--mono); color: var(--text); background: rgba(232,222,200,.07); padding: .12em .4em; }
+  /* bento */
+  .bento { display: grid; grid-template-columns: repeat(6, 1fr); gap: 1rem; margin-top: 4rem; }
+  .tile { grid-column: span 2; position: relative; overflow: hidden; border-radius: 26px; padding: 2.2rem; min-height: 290px; display: flex; flex-direction: column;
+    background: var(--bg-2); border: 1px solid var(--line); transition: transform .6s var(--ease), border-color .4s; }
+  .tile:hover { transform: translateY(-4px); border-color: var(--line-2); }
+  .tile.wide { grid-column: span 3; }
+  .tile.hero-tile { grid-column: span 4; background: radial-gradient(ellipse 70% 90% at 100% 100%, rgba(255,91,31,.22), transparent 60%), var(--bg-2); }
+  .tile .k { font: 500 .72rem var(--mono); letter-spacing: .22em; color: var(--dim); text-transform: uppercase; }
+  .tile h3 { font: 600 clamp(1.8rem, 2.6vw, 2.5rem)/1 var(--display); letter-spacing: -.02em; margin: auto 0 .8rem; }
+  .tile p { margin: 0; color: var(--muted); font-size: 1rem; max-width: 32rem; }
+  .tile .glyph { position: absolute; top: 1.8rem; right: 1.8rem; width: 46px; height: 46px; color: var(--gold); opacity: .9; }
+  .tile.hero-tile .glyph { width: 140px; height: 140px; top: 1.4rem; right: 1.4rem; color: var(--flame); opacity: .75; }
 
   /* terminal */
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 1.6rem; margin-top: 3rem; align-items: start; }
-  .term { background: #07080a; border: 1px solid var(--line-2); box-shadow: 0 30px 60px -30px rgba(0,0,0,.9), 0 0 0 1px rgba(0,0,0,.6); }
-  .term .head { display: flex; justify-content: space-between; align-items: center; padding: .7rem 1rem; border-bottom: 1px solid var(--line); font: .72rem var(--mono); color: var(--muted); letter-spacing: .1em; }
-  .term .lights { display: flex; gap: 6px; } .term .lights i { width: 9px; height: 9px; border-radius: 50%; background: #2a2c31; }
-  .term pre { margin: 0; padding: 1.3rem 1.4rem; overflow-x: auto; font: .86rem/1.8 var(--mono); color: #d6cdb9; }
-  .c { color: var(--dim); } .p { color: var(--brass); } .o { color: var(--signal); } .k { color: var(--ok); }
-  .copy { font: .7rem var(--mono); background: none; border: 1px solid var(--line-2); color: var(--muted); padding: .28rem .7rem; cursor: pointer; letter-spacing: .1em; text-transform: uppercase; }
-  .copy:hover { color: var(--text); border-color: var(--text); }
-  .note { color: var(--muted); font-size: .98rem; margin-top: 1rem; }
-  .typed .line { opacity: 0; transition: opacity .25s; }
-  .typed .line.on { opacity: 1; }
-  .caret { display: inline-block; width: .55em; height: 1.05em; background: var(--brass); vertical-align: -2px; animation: blink 1s steps(1) infinite; }
+  .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 1.4rem; margin-top: 4rem; align-items: stretch; }
+  .term { border-radius: 18px; overflow: hidden; background: #050506; border: 1px solid var(--line-2);
+    box-shadow: 0 40px 80px -40px rgba(0,0,0,.9), 0 0 0 1px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.04); }
+  .term .head { display: flex; align-items: center; gap: .9rem; padding: .85rem 1.1rem; border-bottom: 1px solid var(--line); font: .76rem var(--mono); color: var(--dim); }
+  .lights { display: flex; gap: 7px; } .lights i { width: 11px; height: 11px; border-radius: 50%; background: #2a2a2e; }
+  .lights i:nth-child(1) { background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+  .term .head .t { flex: 1; text-align: center; margin-right: 50px; }
+  .term pre { margin: 0; padding: 1.5rem 1.6rem 1.7rem; overflow-x: auto; font: .86rem/1.85 var(--mono); color: #d9d1bf; }
+  .c { color: var(--dim); } .p { color: var(--gold); } .o { color: var(--flame); } .g { color: var(--ok); }
+  .copy { font: 500 .72rem var(--sans); background: rgba(255,255,255,.06); border: 0; color: var(--muted); padding: .32rem .75rem; border-radius: 999px; cursor: pointer; transition: background .2s, color .2s; }
+  .copy:hover { background: rgba(255,255,255,.12); color: var(--text); }
+  .note { color: var(--muted); font-size: .95rem; margin: 1.1rem .3rem 0; }
+  .typed .line { opacity: 0; transform: translateY(4px); transition: opacity .4s, transform .4s var(--ease); display: inline-block; }
+  .typed .line.on { opacity: 1; transform: none; }
+  .caret { display: inline-block; width: .55em; height: 1.05em; background: var(--gold); vertical-align: -2px; animation: blink 1s steps(1) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
 
   /* contact */
-  .contact { display: grid; grid-template-columns: .9fr 1.1fr; gap: 4rem; }
-  form { display: grid; gap: 1.2rem; border: 1px solid var(--line-2); padding: 2rem; background: rgba(255,255,255,.015); }
-  label { font: 500 .72rem var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--muted); display: grid; gap: .5rem; }
-  input, textarea { font: 1rem var(--sans); color: var(--text); background: #07080a; border: 1px solid var(--line-2); padding: .8rem .9rem; outline: none; transition: border-color .2s; }
-  input:focus, textarea:focus { border-color: var(--signal); }
-  input::placeholder, textarea::placeholder { color: var(--dim); }
-  textarea { min-height: 140px; resize: vertical; }
-  .links { list-style: none; padding: 0; margin: 2rem 0 0; display: grid; gap: .3rem; }
-  .links a { display: flex; align-items: center; gap: .8rem; padding: .9rem 0; border-bottom: 1px solid var(--line); text-decoration: none; font: .9rem var(--mono); }
-  .links a span { margin-left: auto; color: var(--dim); }
-  .links svg { width: 18px; height: 18px; color: var(--brass); }
+  .contact { display: grid; grid-template-columns: .9fr 1.1fr; gap: clamp(3rem, 6vw, 6rem); align-items: start; }
+  form { display: grid; gap: 1rem; padding: 2.2rem; border-radius: 26px; border: 1px solid var(--line); background: var(--bg-2); }
+  .field { position: relative; }
+  .field input, .field textarea { width: 100%; font: 1rem var(--sans); color: var(--text); background: rgba(255,255,255,.03); border: 1px solid var(--line-2);
+    border-radius: 14px; padding: 1.45rem 1rem .6rem; outline: none; transition: border-color .25s, box-shadow .25s, background .25s; }
+  .field textarea { min-height: 150px; resize: vertical; }
+  .field label { position: absolute; left: 1rem; top: 1.05rem; color: var(--dim); font-size: 1rem; pointer-events: none; transition: all .25s var(--ease); }
+  .field input:focus, .field textarea:focus { border-color: var(--flame); box-shadow: 0 0 0 4px rgba(255,91,31,.15); background: rgba(255,255,255,.05); }
+  .field input:focus + label, .field input:not(:placeholder-shown) + label,
+  .field textarea:focus + label, .field textarea:not(:placeholder-shown) + label { top: .5rem; font-size: .72rem; color: var(--muted); letter-spacing: .04em; }
+  form .btn { justify-self: start; border: 0; cursor: pointer; }
+  .clinks { margin-top: 2.4rem; display: grid; gap: .9rem; }
 
-  footer { border-top: 1px solid var(--line); padding: 2.4rem 0 3rem; color: var(--muted); font: .78rem var(--mono); letter-spacing: .06em; }
-  footer .wrap { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-  .motto { font: italic 500 1.05rem var(--display); color: var(--text); letter-spacing: 0; }
+  footer { border-top: 1px solid var(--line); padding: 3rem 0 3.4rem; color: var(--dim); font-size: .85rem; }
+  footer .wrap { display: flex; justify-content: space-between; align-items: center; gap: 1.2rem; flex-wrap: wrap; }
+  footer .motto { font: italic 500 1.3rem var(--display); color: var(--text); }
+  footer a:hover { color: var(--text); }
 
-  .reveal { opacity: 0; transform: translateY(16px); transition: opacity .9s ease, transform .9s ease; }
+  /* motion */
+  .reveal { opacity: 0; transform: translateY(28px); transition: opacity 1.1s var(--ease), transform 1.1s var(--ease); }
   .reveal.on { opacity: 1; transform: none; }
+  .d1 { transition-delay: .08s; } .d2 { transition-delay: .16s; } .d3 { transition-delay: .24s; }
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation: none !important; }
-    .reveal, .typed .line { opacity: 1 !important; transform: none !important; transition: none; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .reveal, .typed .line { opacity: 1 !important; transform: none !important; }
   }
-  @media (max-width: 880px) {
-    .hero, .oss, .two, .contact { grid-template-columns: 1fr; }
-    .hero { padding-top: 3.5rem; }
-    .instrument { max-width: 380px; margin: 0 auto; width: 100%; }
-    .grid { grid-template-columns: 1fr 1fr; }
-    .nav { display: none; }
-    .strip .hide-s { display: none; }
+  @media (max-width: 960px) {
+    .open, .duo, .contact { grid-template-columns: 1fr; }
+    .bento { grid-template-columns: 1fr 1fr; }
+    .tile, .tile.wide, .tile.hero-tile { grid-column: span 2; min-height: 240px; }
   }
-  @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
-  :focus-visible { outline: 1px solid var(--signal); outline-offset: 3px; }
+  @media (max-width: 720px) {
+    .links-top a:not(.pill) { display: none; }
+    .term .head .t { margin-right: 0; }
+  }
+  :focus-visible { outline: 2px solid var(--flame); outline-offset: 3px; border-radius: 6px; }
 </style>
 </head>
 <body>
 
-<div class="strip">
+<nav class="nav" id="nav" aria-label="Primary">
   <div class="wrap">
-    <span><i class="dot"></i>v0.1.0 · open source</span>
-    <span class="hide-s">build: passing · 541 tests</span>
-    <span>MMXXVI</span>
+    <a class="mark" href="#top" aria-label="cracked home">
+      <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <rect width="40" height="40" rx="10" fill="#16161a"/>
+        <path d="M16 13l-6 7 6 7M24 13l6 7-6 7" stroke="#f2ead8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M22 11l-4 18" stroke="#ff5b1f" stroke-width="2.4" stroke-linecap="round"/>
+      </svg>
+      cracked
+    </a>
+    <div class="links-top">
+      <a href="#open">Open source</a>
+      <a href="#capabilities">Capabilities</a>
+      <a href="#access">Install</a>
+      <a href="#contact">Contact</a>
+      <a class="pill" href="https://github.com/Awais2805/cracked">GitHub</a>
+    </div>
   </div>
-</div>
-
-<header class="wrap bar">
-  <a class="mark" href="#top" aria-label="cracked home">
-    <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
-      <circle cx="20" cy="20" r="18" stroke="#e8dec8" stroke-width="1.2"/>
-      <circle cx="20" cy="20" r="12" stroke="#e8dec8" stroke-opacity=".35" stroke-width=".8"/>
-      <path d="M20 2v6M20 32v6M2 20h6M32 20h6" stroke="#e8dec8" stroke-width="1.2"/>
-      <path d="M17 13l-6 7 6 7M23 13l6 7-6 7" stroke="#e5402f" stroke-width="2"/>
-    </svg>
-    cracked
-  </a>
-  <nav class="nav" aria-label="Sections">
-    <a href="#open">Open source</a>
-    <a href="#capabilities">Capabilities</a>
-    <a href="#access">Access</a>
-    <a href="#contact">Contact</a>
-    <a href="https://github.com/Awais2805/cracked">GitHub ↗</a>
-  </nav>
-</header>
+</nav>
 
 <main id="top">
-  <div class="wrap hero">
-    <div class="reveal">
-      <p class="kicker">A new era at the command line</p>
-      <h1>The frontier is <em>open.</em></h1>
-      <p class="lede">cracked is an <b>open-source autonomous agent</b> for the terminal. It maps your systems, reads and edits code, runs commands, sends out subagents, and keeps going until the work is done, under rules you set.</p>
-      <div class="ctas">
-        <a class="btn primary" href="https://github.com/Awais2805/cracked">
+  <header class="hero">
+    <div class="wrap hero-in">
+      <div class="eyebrow reveal"><span class="dot"></span>Open source · v0.1.0</div>
+      <h1 class="reveal d1">A new age<span class="l2">at the edge.</span></h1>
+      <p class="sub reveal d2">cracked is an <b>open-source autonomous agent</b> for the command line. It maps your systems, reads and edits code, runs commands and sends out subagents, <b>under rules you set.</b></p>
+      <div class="ctas reveal d3">
+        <a class="btn primary" href="#access">Get started</a>
+        <a class="btn ghost" href="https://github.com/Awais2805/cracked">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
-          View the source
+          View source
         </a>
-        <a class="btn ghost" href="#access">Get access →</a>
+      </div>
+
+      <!-- the instrument: classical proportion meets a live scan -->
+      <div class="orrery reveal d3" aria-hidden="true">
+        <svg viewBox="0 0 600 600" fill="none">
+          <defs>
+            <radialGradient id="core" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#ff5b1f" stop-opacity=".45"/><stop offset="1" stop-color="#ff5b1f" stop-opacity="0"/></radialGradient>
+            <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff5b1f" stop-opacity="0"/><stop offset="1" stop-color="#ff5b1f" stop-opacity=".6"/></linearGradient>
+            <linearGradient id="goldline" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d4ad62"/><stop offset="1" stop-color="#ff5b1f"/></linearGradient>
+          </defs>
+          <circle cx="300" cy="300" r="170" fill="url(#core)"/>
+          <g stroke="#f2ead8">
+            <circle cx="300" cy="300" r="280" stroke-opacity=".35"/>
+            <circle cx="300" cy="300" r="226" stroke-opacity=".12"/>
+            <circle cx="300" cy="300" r="150" stroke-opacity=".22"/>
+            <circle cx="300" cy="300" r="78" stroke-opacity=".35"/>
+            <rect x="102" y="102" width="396" height="396" stroke-opacity=".14"/>
+            <path d="M102 102L498 498M498 102L102 498" stroke-opacity=".07"/>
+            <path d="M300 10v580M10 300h580" stroke-opacity=".08"/>
+          </g>
+          <g class="rot-r"><rect x="150" y="150" width="300" height="300" transform="rotate(45 300 300)" stroke="url(#goldline)" stroke-opacity=".55"/></g>
+          <g class="rot">
+            <circle cx="300" cy="300" r="254" stroke="#d4ad62" stroke-opacity=".7" stroke-dasharray="1 9"/>
+            <path d="M300 34v16M300 550v16M34 300h16M550 300h16" stroke="#d4ad62"/>
+            <g font-family="JetBrains Mono, monospace" font-size="10" fill="#d4ad62" letter-spacing="2.5">
+              <text x="308" y="62">N 000</text><text x="508" y="294">090</text><text x="262" y="548">180</text><text x="62" y="294">270</text>
+            </g>
+          </g>
+          <g class="rot-r"><path d="M300 150a150 150 0 0 1 130 75" stroke="#ff5b1f" stroke-width="2"/><path d="M170 375a150 150 0 0 1-20-75" stroke="#f2ead8" stroke-opacity=".5" stroke-width="2"/></g>
+          <g class="sweep"><path d="M300 300 L580 300 A280 280 0 0 0 542 160 Z" fill="url(#beam)" opacity=".38"/></g>
+          <g fill="#ff5b1f"><circle cx="438" cy="190" r="4"/><circle cx="182" cy="438" r="3"/><circle cx="476" cy="396" r="3"/></g>
+          <circle cx="438" cy="190" r="13" stroke="#ff5b1f" stroke-opacity=".6"/>
+          <g font-family="JetBrains Mono, monospace" font-size="10" fill="#9a9385" letter-spacing="1.5">
+            <text x="456" y="184">read()</text><text x="106" y="446">run()</text><text x="486" y="402">edit()</text>
+          </g>
+          <g stroke="#f2ead8" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"><path d="M278 268l-32 32 32 32"/><path d="M322 268l32 32-32 32"/></g>
+          <path d="M312 256l-24 88" stroke="#ff5b1f" stroke-width="4.5" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div class="scroll-cue">Scroll</div>
+    </div>
+  </header>
+
+  <div class="band">
+    <div class="wrap">
+      <p class="reveal">Every age is shaped by the tools that are <em>open</em> to it. The next will be built by agents anyone can read, run and <em>remake.</em></p>
+      <div class="by reveal d1">cracked · the open frontier</div>
+    </div>
+  </div>
+
+  <section id="open">
+    <div class="wrap open">
+      <div class="reveal">
+        <div class="label">Open source</div>
+        <h2>Nothing hidden. <em>Everything</em> inspectable.</h2>
+        <p class="lead">An agent with access to your machine should be one you can audit. Every line of cracked is public: how it plans, how it asks permission, what it runs and why. Read it, fork it, harden it, and send back what you find.</p>
+      </div>
+      <div class="stack">
+        <a class="row reveal" href="https://github.com/Awais2805/cracked"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg></span><span><b>Source code</b><small>Read every line</small></span><span class="ar">↗</span></a>
+        <a class="row reveal d1" href="https://github.com/Awais2805/cracked/issues"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg></span><span><b>Issues</b><small>Report a finding</small></span><span class="ar">↗</span></a>
+        <a class="row reveal d2" href="https://github.com/Awais2805/cracked/pulls"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-4"/></svg></span><span><b>Pull requests</b><small>Contribute upstream</small></span><span class="ar">↗</span></a>
+        <a class="row reveal d3" href="https://github.com/Awais2805/cracked#readme"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5M9 8h6"/></svg></span><span><b>Documentation</b><small>The full manual</small></span><span class="ar">↗</span></a>
       </div>
     </div>
+  </section>
 
-    <div class="instrument reveal" aria-hidden="true">
-      <svg viewBox="0 0 400 400" fill="none">
-        <defs>
-          <radialGradient id="core" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#e5402f" stop-opacity=".35"/><stop offset="1" stop-color="#e5402f" stop-opacity="0"/></radialGradient>
-          <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#e5402f" stop-opacity="0"/><stop offset="1" stop-color="#e5402f" stop-opacity=".55"/></linearGradient>
-        </defs>
-        <circle cx="200" cy="200" r="120" fill="url(#core)"/>
-        <g stroke="#e8dec8">
-          <circle cx="200" cy="200" r="186" stroke-opacity=".5"/>
-          <circle cx="200" cy="200" r="150" stroke-opacity=".18"/>
-          <circle cx="200" cy="200" r="104" stroke-opacity=".28"/>
-          <circle cx="200" cy="200" r="58" stroke-opacity=".4"/>
-          <path d="M200 6v388M6 200h388" stroke-opacity=".1"/>
-        </g>
-        <g class="spin">
-          <circle cx="200" cy="200" r="168" stroke="#c9a45c" stroke-opacity=".7" stroke-dasharray="1 7"/>
-          <g stroke="#c9a45c" stroke-opacity=".8"><path d="M200 26v12M200 362v12M26 200h12M362 200h12"/></g>
-          <text x="206" y="44" fill="#c9a45c" font-family="JetBrains Mono, monospace" font-size="8" letter-spacing="2">000</text>
-          <text x="345" y="196" fill="#c9a45c" font-family="JetBrains Mono, monospace" font-size="8" letter-spacing="2">090</text>
-        </g>
-        <g class="spin-r" stroke="#e8dec8" stroke-opacity=".35">
-          <path d="M200 96a104 104 0 0 1 90 52" stroke="#e5402f" stroke-opacity=".8" stroke-width="1.5"/>
-          <path d="M110 252a104 104 0 0 1-10-52" stroke-width="1.5"/>
-          <rect x="126" y="126" width="148" height="148" transform="rotate(45 200 200)" stroke-opacity=".2"/>
-        </g>
-        <g class="sweep"><path d="M200 200 L386 200 A186 186 0 0 0 361 107 Z" fill="url(#beam)" opacity=".35"/></g>
-        <!-- contacts -->
-        <g fill="#e5402f"><circle cx="292" cy="128" r="3"/><circle cx="124" cy="290" r="2.5"/><circle cx="318" cy="262" r="2"/></g>
-        <g stroke="#e5402f" stroke-opacity=".6"><circle cx="292" cy="128" r="9"/></g>
-        <g font-family="JetBrains Mono, monospace" font-size="8" fill="#8f897c" letter-spacing="1.5">
-          <text x="302" y="122">read()</text><text x="56" y="296">run()</text><text x="326" y="270">edit()</text>
-        </g>
-        <!-- core mark -->
-        <g stroke="#e8dec8" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
-          <path d="M184 176l-24 24 24 24"/><path d="M216 176l24 24-24 24"/>
-        </g>
-        <path d="M207 168l-14 64" stroke="#e5402f" stroke-width="3" stroke-linecap="round"/>
-      </svg>
-    </div>
-  </div>
-
-  <div class="manifesto reveal">
+  <section id="capabilities" style="padding-top:0">
     <div class="wrap">
-      <p>Every era is defined by the tools that are <em>open</em> to it. The next one will be built by agents that anyone can read, run and <em>reshape</em>.</p>
-    </div>
-  </div>
-
-  <section id="open" class="wrap oss">
-    <div class="reveal">
-      <div class="label">01 <span>/ open source</span></div>
-      <h2>Nothing hidden. <em>Everything</em> inspectable.</h2>
-      <p class="intro">An agent with access to your machine should be one you can audit. Every line of cracked is public: how it plans, how it asks permission, what it runs and why. Read it, fork it, harden it, and send back what you find.</p>
-    </div>
-    <div class="ledger reveal">
-      <a href="https://github.com/Awais2805/cracked"><span class="i">01</span><span class="t">Source code</span><span class="d">read every line ↗</span></a>
-      <a href="https://github.com/Awais2805/cracked/issues"><span class="i">02</span><span class="t">Issues</span><span class="d">report a finding ↗</span></a>
-      <a href="https://github.com/Awais2805/cracked/pulls"><span class="i">03</span><span class="t">Pull requests</span><span class="d">contribute ↗</span></a>
-      <a href="https://github.com/Awais2805/cracked#readme"><span class="i">04</span><span class="t">Documentation</span><span class="d">the full manual ↗</span></a>
-    </div>
-  </section>
-
-  <section id="capabilities" class="wrap">
-    <div class="reveal">
-      <div class="label">02 <span>/ capabilities</span></div>
-      <h2>Built for <em>autonomy</em>, held to your rules.</h2>
-      <p class="intro">It plans, acts and verifies on its own, and stops to ask before anything it can't take back.</p>
-    </div>
-    <div class="grid">
-      <article class="card reveal">
-        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="16" cy="7" r="4"/><circle cx="6" cy="25" r="3"/><circle cx="16" cy="25" r="3"/><circle cx="26" cy="25" r="3"/><path d="M16 11v11M14 10l-7 12M18 10l7 12"/></svg>
-        <h3>Subagents</h3>
-        <p>Dispatch parallel and background agents, then resume them. Recon agents are read-only, enforced in code, not just by prompt.</p>
-        <div class="n">CAP·01</div>
-      </article>
-      <article class="card reveal">
-        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M16 3l11 4v9c0 7-5 11-11 13C10 27 5 23 5 16V7z"/><path d="M11 16l4 4 7-8"/></svg>
-        <h3>Permission &amp; trust</h3>
-        <p>Allow, ask and deny rules, plan mode, and a trust gate before any project's hooks or servers can run.</p>
-        <div class="n">CAP·02</div>
-      </article>
-      <article class="card reveal">
-        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M4 16h6l3-8 6 16 3-8h6"/></svg>
-        <h3>Hooks &amp; MCP</h3>
-        <p>Run your own scripts on every event and plug in external tools over MCP, each approved per project.</p>
-        <div class="n">CAP·03</div>
-      </article>
-      <article class="card reveal">
-        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M6 6h14l6 6v14H6z"/><path d="M20 6v6h6M10 17h12M10 21h12M10 13h6"/></svg>
-        <h3>Sessions</h3>
-        <p>Run many sessions at once. Resume, fork and rename them, and rewind code and conversation to any earlier point.</p>
-        <div class="n">CAP·04</div>
-      </article>
-      <article class="card reveal">
-        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5" y="5" width="22" height="22"/><path d="M5 12h22M12 12v15"/></svg>
-        <h3>Memory</h3>
-        <p><code>CRACKED.md</code> at user, project and folder level, with <code>@imports</code>. Context that persists between runs.</p>
-        <div class="n">CAP·05</div>
-      </article>
-      <article class="card reveal">
-        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M10 9l-6 7 6 7M22 9l6 7-6 7M18 6l-4 20"/></svg>
-        <h3>Extensible</h3>
-        <p>Your own slash commands, skills and plugins in <code>.cracked/</code>. Shape the agent to your workflow.</p>
-        <div class="n">CAP·06</div>
-      </article>
+      <div class="center reveal">
+        <div class="label">Capabilities</div>
+        <h2>Built for <em>autonomy.</em><br>Held to your rules.</h2>
+        <p class="lead">It plans, acts and checks its own work, and stops to ask before anything it can't take back.</p>
+      </div>
+      <div class="bento">
+        <article class="tile hero-tile reveal">
+          <svg class="glyph" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="32" cy="12" r="6"/><circle cx="10" cy="52" r="5"/><circle cx="32" cy="52" r="5"/><circle cx="54" cy="52" r="5"/><path d="M32 18v29M28 17L12 47M36 17l16 30"/></svg>
+          <div class="k">01 · Subagents</div>
+          <h3>One mind, many hands.</h3>
+          <p>Dispatch parallel and background agents, then resume them. Recon agents are read-only, enforced in code, not just in the prompt.</p>
+        </article>
+        <article class="tile reveal d1">
+          <svg class="glyph" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M16 3l11 4v9c0 7-5 11-11 13C10 27 5 23 5 16V7z"/><path d="M11 16l4 4 7-8"/></svg>
+          <div class="k">02 · Trust</div>
+          <h3>Permission first.</h3>
+          <p>Allow, ask and deny rules, plan mode, and a trust gate on every new project.</p>
+        </article>
+        <article class="tile reveal">
+          <svg class="glyph" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M3 16h6l3-8 6 16 3-8h8"/></svg>
+          <div class="k">03 · Hooks &amp; MCP</div>
+          <h3>Wired in.</h3>
+          <p>Your scripts on every event; external tools over MCP, each approved per project.</p>
+        </article>
+        <article class="tile reveal d1">
+          <svg class="glyph" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M6 6h14l6 6v14H6z"/><path d="M20 6v6h6M10 17h12M10 21h12"/></svg>
+          <div class="k">04 · Sessions</div>
+          <h3>Rewind anything.</h3>
+          <p>Many sessions at once. Resume, fork, rename, and roll code back to any point.</p>
+        </article>
+        <article class="tile reveal d2">
+          <svg class="glyph" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="5" y="5" width="22" height="22" rx="2"/><path d="M5 12h22M12 12v15"/></svg>
+          <div class="k">05 · Memory</div>
+          <h3>It remembers.</h3>
+          <p><code>CRACKED.md</code> at user, project and folder level, with <code>@imports</code>.</p>
+        </article>
+        <article class="tile wide reveal">
+          <svg class="glyph" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10 9l-6 7 6 7M22 9l6 7-6 7M18 6l-4 20"/></svg>
+          <div class="k">06 · Extensible</div>
+          <h3>Make it yours.</h3>
+          <p>Slash commands, skills, agents and plugins live in <code>.cracked/</code>. Shape it to how you work.</p>
+        </article>
+        <article class="tile wide reveal d1">
+          <svg class="glyph" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="4" y="6" width="24" height="20" rx="2"/><path d="M9 13l4 3-4 3M16 20h7"/></svg>
+          <div class="k">07 · Headless</div>
+          <h3>Scriptable to the core.</h3>
+          <p><code>cracked -p</code> runs once and exits, with text, JSON or streaming JSON output for pipelines and CI.</p>
+        </article>
+      </div>
     </div>
   </section>
 
-  <section id="access" class="wrap">
-    <div class="reveal">
-      <div class="label">03 <span>/ access</span></div>
-      <h2>Deploy it in <em>sixty seconds.</em></h2>
-      <p class="intro">Node.js 22+ and git. Build from source, link the binary, add your key.</p>
-    </div>
-    <div class="two">
-      <div class="reveal">
-        <div class="term">
-          <div class="head"><span class="lights"><i></i><i></i><i></i></span><span>install.sh</span><button class="copy" data-copy="install-code" type="button">copy</button></div>
+  <section id="access" style="padding-top:0">
+    <div class="wrap">
+      <div class="center reveal">
+        <div class="label">Install</div>
+        <h2>Ready in <em>a minute.</em></h2>
+        <p class="lead">You need Node.js 22+ and git. Build from source, link the binary, add your key.</p>
+      </div>
+      <div class="duo">
+        <div class="reveal">
+          <div class="term">
+            <div class="head"><span class="lights"><i></i><i></i><i></i></span><span class="t">install.sh</span><button class="copy" data-copy="install-code" type="button">Copy</button></div>
 <pre id="install-code"><span class="c"># clone and build</span>
 <span class="p">$</span> git clone https://github.com/Awais2805/cracked
 <span class="p">$</span> cd cracked && npm ci && npm run build
 <span class="p">$</span> ln -sf "$PWD/bin/cracked" ~/.local/bin/cracked
 
-<span class="c"># add your key, then run diagnostics</span>
+<span class="c"># add your key, then check the setup</span>
 <span class="p">$</span> mkdir -p ~/.config/cracked
 <span class="p">$</span> printf '%s' 'YOUR_KEY' > ~/.config/cracked/key
 <span class="p">$</span> chmod 600 ~/.config/cracked/key
 <span class="p">$</span> cracked doctor</pre>
+          </div>
+          <p class="note">Then run <code>cracked</code> anywhere. <code>cracked -c</code> picks up where you left off.</p>
         </div>
-        <p class="note">Then run <code>cracked</code> anywhere. <code>cracked -c</code> continues the last session; <code>cracked -p "…"</code> runs once and exits.</p>
-      </div>
-      <div class="reveal">
-        <div class="term typed" id="demo" aria-label="Example cracked session">
-          <div class="head"><span class="lights"><i></i><i></i><i></i></span><span>~/target · cracked</span><span>live</span></div>
+        <div class="reveal d1">
+          <div class="term typed" id="demo" aria-label="Example cracked session">
+            <div class="head"><span class="lights"><i></i><i></i><i></i></span><span class="t">~/target · cracked</span></div>
 <pre><span class="line"><span class="p">›</span> map this service and harden the auth flow</span>
 <span class="line"><span class="c">  ⎿ Task Explore ×2 · parallel · read-only</span></span>
 <span class="line"><span class="c">  ⎿ Grep "session|token" · 31 matches</span></span>
-<span class="line"><span class="o">  ◆ Edit src/auth/session.ts</span>  <span class="k">+22 −6</span></span>
-<span class="line"><span class="c">    allow this edit?</span> <span class="k">yes</span></span>
-<span class="line"><span class="o">  ◆ Bash npm test</span>  <span class="k">all passed</span></span>
+<span class="line"><span class="o">  ◆ Edit src/auth/session.ts</span>  <span class="g">+22 −6</span></span>
+<span class="line"><span class="c">    allow this edit?</span> <span class="g">yes</span></span>
+<span class="line"><span class="o">  ◆ Bash npm test</span>  <span class="g">all passed</span></span>
 <span class="line"> </span>
 <span class="line">Tokens now expire and rotate on use;</span>
 <span class="line">3 call sites updated. Tests pass. <span class="caret"></span></span></pre>
+          </div>
         </div>
       </div>
     </div>
   </section>
 
-  <section id="contact" class="wrap contact">
-    <div class="reveal">
-      <div class="label">04 <span>/ contact</span></div>
-      <h2>Open a <em>channel.</em></h2>
-      <p class="intro">Questions, ideas, findings or collaborations: get in touch.</p>
-      <ul class="links">
-        <li><a href="https://github.com/Awais2805">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
-          github.com/Awais2805 <span>↗</span></a></li>
-        <li><a href="https://github.com/Awais2805/cracked/issues/new">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>
-          Open an issue <span>↗</span></a></li>
-      </ul>
+  <section id="contact" style="padding-top:0">
+    <div class="wrap contact">
+      <div class="reveal">
+        <div class="label">Contact</div>
+        <h2>Open a <em>channel.</em></h2>
+        <p class="lead">Questions, ideas, findings or collaborations: get in touch.</p>
+        <div class="clinks">
+          <a class="row" href="https://github.com/Awais2805"><span class="ic"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg></span><span><b>github.com/Awais2805</b><small>Profile</small></span><span class="ar">↗</span></a>
+          <a class="row" href="https://github.com/Awais2805/cracked/issues/new"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg></span><span><b>Open an issue</b><small>Bugs, findings, requests</small></span><span class="ar">↗</span></a>
+        </div>
+      </div>
+      <form class="reveal d1" id="letter" novalidate>
+        <div class="field"><input id="f-name" name="name" autocomplete="name" placeholder=" " required><label for="f-name">Name</label></div>
+        <div class="field"><input id="f-subj" name="subject" placeholder=" " required><label for="f-subj">Subject</label></div>
+        <div class="field"><textarea id="f-msg" name="message" placeholder=" " required></textarea><label for="f-msg">Message</label></div>
+        <button class="btn primary" type="submit">Send via GitHub</button>
+        <p class="note" id="letter-note" style="margin:0">Opens a pre-filled GitHub issue for you to post.</p>
+      </form>
     </div>
-    <form class="reveal" id="letter" novalidate>
-      <label>Name<input name="name" autocomplete="name" required placeholder="Your name"></label>
-      <label>Subject<input name="subject" required placeholder="What's this about?"></label>
-      <label>Message<textarea name="message" required placeholder="Tell us more…"></textarea></label>
-      <div><button class="btn primary" type="submit">Transmit →</button></div>
-      <p class="note" id="letter-note">Opens as a GitHub issue, ready for you to post.</p>
-    </form>
   </section>
 </main>
 
@@ -392,20 +411,24 @@
 </footer>
 
 <script>
-  const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('on'); io.unobserve(e.target); } }), { threshold: .12 });
+  const nav = document.getElementById('nav');
+  const onScroll = () => nav.classList.toggle('scrolled', scrollY > 8);
+  addEventListener('scroll', onScroll, { passive: true }); onScroll();
+
+  const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('on'); io.unobserve(e.target); } }), { threshold: .12, rootMargin: '0px 0px -40px 0px' });
   document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
 
   const demo = document.getElementById('demo');
   new IntersectionObserver((es, obs) => {
     if (!es[0].isIntersecting) return;
     obs.disconnect();
-    demo.querySelectorAll('.line').forEach((l, i) => setTimeout(() => l.classList.add('on'), 320 * i));
+    demo.querySelectorAll('.line').forEach((l, i) => setTimeout(() => l.classList.add('on'), 340 * i));
   }, { threshold: .4 }).observe(demo);
 
   document.querySelectorAll('.copy').forEach((b) => b.addEventListener('click', async () => {
     const text = document.getElementById(b.dataset.copy).innerText.split('\n').filter((l) => !l.startsWith('#')).map((l) => l.replace(/^\$ /, '')).join('\n').trim();
-    try { await navigator.clipboard.writeText(text); b.textContent = 'copied'; } catch { b.textContent = 'select & copy'; }
-    setTimeout(() => (b.textContent = 'copy'), 1600);
+    try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = 'Select & copy'; }
+    setTimeout(() => (b.textContent = 'Copy'), 1600);
   }));
 
   // contact: a prefilled GitHub issue; no backend, no email address on the page
