@@ -2,7 +2,7 @@
 <html lang="en" class="no-js">
 <head>
 <meta charset="utf-8">
-<script>document.documentElement.classList.replace('no-js','js')</script>
+<script>document.documentElement.classList.replace('no-js','js');try{var t=localStorage.getItem('cracked-theme');if(t&&t!=='clay')document.documentElement.dataset.theme=t}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cracked: the open frontier agent</title>
 <meta name="description" content="cracked is an open-source autonomous agent on an abliterated model, for the command line. You set the only rules. It maps systems, reads and edits code, runs commands and sends out subagents, under rules you set.">
@@ -23,38 +23,42 @@
 <meta name="twitter:title" content="cracked: the open frontier agent">
 <meta name="twitter:description" content="An open-source autonomous agent on an abliterated model. You set the only rules.">
 <meta name="twitter:image" content="https://awais2805.github.io/cracked/og.png">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   :root {
-    --bg: #f4f0e8;
-    --bg-2: #ffffff;
-    --line: rgba(20, 18, 15, .09);
-    --line-2: rgba(20, 18, 15, .18);
-    --text: #141210;
-    --muted: #625d55;
-    --dim: #9a948a;
-    --flame: #ee5a16;
-    --gold: #8c6a2a;
-    --ok: #2f9e5b;
+    /* palette: Clay (default), warm paper with saddle orange */
+    --bg: #f4f0e8; --bg-2: #ffffff; --text: #141210; --muted: #625d55; --dim: #9a948a;
+    --flame: #ee5a16; --on-flame: #ffffff; --gold: #8c6a2a; --ok: #2f9e5b;
+    --line: color-mix(in srgb, var(--text) 9%, transparent);
+    --line-2: color-mix(in srgb, var(--text) 18%, transparent);
     --ease: cubic-bezier(.22, 1, .36, 1);
     --display: "Cormorant Garamond", Georgia, serif;
     --sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
     --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   }
+  /* Cobalt: cool bone with an electric-blue signal */
+  :root[data-theme="cobalt"] { --bg: #f1f1ed; --bg-2: #ffffff; --text: #0c0d12; --muted: #575b67; --dim: #9a9ca5; --flame: #2a4bff; --on-flame: #ffffff; --gold: #3d4a8f; --ok: #1f9d6a; }
+  /* Sage: lab-bench green on pale stone */
+  :root[data-theme="sage"] { --bg: #edefe7; --bg-2: #fbfcf8; --text: #121610; --muted: #586153; --dim: #959c8f; --flame: #1f6b45; --on-flame: #ffffff; --gold: #8f7130; --ok: #2f9e5b; }
+  /* Violet: ultraviolet on lilac paper */
+  :root[data-theme="violet"] { --bg: #f2f0f7; --bg-2: #ffffff; --text: #13101c; --muted: #5d586c; --dim: #9c97aa; --flame: #6a3cff; --on-flame: #ffffff; --gold: #4b3a8c; --ok: #2f9e5b; }
+  /* Night: off-black with an acid signal */
+  :root[data-theme="night"] { --bg: #0d0d0c; --bg-2: #161614; --text: #ecebe3; --muted: #9b998f; --dim: #625f58; --flame: #d4ff3a; --on-flame: #0d0d0c; --gold: #c8c2a2; --ok: #7fd49a; color-scheme: dark; }
+  html { transition: background-color .5s var(--ease); }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; background: var(--bg); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
   body { margin: 0; color: var(--text); font: 400 1.0625rem/1.6 var(--sans); letter-spacing: -.005em; background: var(--bg); overflow-x: hidden; }
-  ::selection { background: var(--flame); color: #fff; }
+  ::selection { background: var(--flame); color: var(--on-flame); }
   a { color: inherit; text-decoration: none; }
   .wrap { width: min(1180px, 90vw); margin: 0 auto; }
-  code { font: .86em var(--mono); background: rgba(20,18,15,.06); padding: .14em .42em; border-radius: 5px; }
+  code { font: .86em var(--mono); background: color-mix(in srgb, var(--text) 7%, transparent); padding: .14em .42em; border-radius: 5px; }
 
   /* ── frosted nav ── */
   .nav { position: fixed; inset: 0 0 auto; z-index: 50; height: 56px; display: flex; align-items: center;
-    background: rgba(244,240,232,.75); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
+    background: color-mix(in srgb, var(--bg) 75%, transparent); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
     border-bottom: 1px solid transparent; transition: border-color .4s; }
   .nav.scrolled { border-bottom-color: var(--line); }
   .nav .wrap { display: flex; align-items: center; justify-content: space-between; }
@@ -63,14 +67,19 @@
   .links-top { display: flex; align-items: center; gap: 2.2rem; font-size: .84rem; color: var(--muted); }
   .links-top a { transition: color .25s; }
   .links-top a:hover { color: var(--text); }
+  .swatches { display: flex; gap: 6px; padding: 5px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg-2); }
+  .swatches button { width: 16px; height: 16px; padding: 0; border-radius: 50%; cursor: pointer; border: 0;
+    background: linear-gradient(135deg, var(--sb) 0 50%, var(--sw) 50% 100%); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 22%, transparent); transition: transform .3s var(--ease), box-shadow .3s; }
+  .swatches button:hover { transform: scale(1.18); }
+  .swatches button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--bg-2), 0 0 0 3.5px var(--text); }
   .pill { padding: .42rem .95rem; border-radius: 999px; background: var(--text); color: var(--bg) !important; font-weight: 500; transition: transform .3s var(--ease), background .3s; }
-  .pill:hover { background: #000; transform: scale(1.04); }
+  .pill:hover { background: var(--flame); color: var(--on-flame) !important; transform: scale(1.04); }
 
   /* ── hero ── */
   .hero { position: relative; min-height: 100vh; display: grid; place-items: center; text-align: center; padding: 8rem 0 4rem; overflow: hidden; }
   .hero-in { position: relative; z-index: 2; }
   .eyebrow { display: inline-flex; align-items: center; gap: .6rem; padding: .4rem .95rem .4rem .7rem; border: 1px solid var(--line-2); border-radius: 999px;
-    font: 500 .78rem var(--mono); letter-spacing: .08em; color: var(--muted); background: #fff; margin-bottom: 2.2rem; }
+    font: 500 .78rem var(--mono); letter-spacing: .08em; color: var(--muted); background: var(--bg-2); margin-bottom: 2.2rem; }
   .eyebrow .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: pulse 2.4s infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
   h1 { font: 600 clamp(3.6rem, 11vw, 10.5rem)/.86 var(--display); letter-spacing: -.035em; margin: 0; }
@@ -83,7 +92,7 @@
     transition: transform .35s var(--ease), background .3s, border-color .3s, box-shadow .35s; }
   .btn svg { width: 18px; height: 18px; }
   .btn.primary { background: var(--text); color: var(--bg); }
-  .btn.primary:hover { transform: translateY(-2px); background: var(--flame); color: #fff; }
+  .btn.primary:hover { transform: translateY(-2px); background: var(--flame); color: var(--on-flame); }
   .btn.ghost { border: 1px solid var(--line-2); color: var(--text); }
   .btn.ghost:hover { border-color: var(--text); transform: translateY(-2px); }
   .orrery { position: relative; z-index: 1; width: min(760px, 92vw); margin: 4.5rem auto 0; }
@@ -95,9 +104,9 @@
   .scroll-cue { margin-top: 2.5rem; font: 500 .72rem var(--mono); letter-spacing: .3em; color: var(--dim); text-transform: uppercase; }
 
   /* ── flame band (bold) ── */
-  .band { background: var(--flame); color: #fff; padding: clamp(5rem, 12vw, 9rem) 0; position: relative; overflow: hidden; }
+  .band { background: var(--flame); color: var(--on-flame); padding: clamp(5rem, 12vw, 9rem) 0; position: relative; overflow: hidden; }
   .band::after { content: ""; position: absolute; right: -12vw; top: 50%; width: 46vw; height: 46vw; transform: translateY(-50%); border-radius: 50%;
-    border: 1px solid rgba(255,255,255,.35); box-shadow: 0 0 0 6vw rgba(255,255,255,.05), 0 0 0 12vw rgba(255,255,255,.04); }
+    border: 1px solid color-mix(in srgb, var(--on-flame) 35%, transparent); box-shadow: 0 0 0 6vw color-mix(in srgb, var(--on-flame) 5%, transparent), 0 0 0 12vw color-mix(in srgb, var(--on-flame) 4%, transparent); }
   .band p { position: relative; z-index: 1; font: 600 clamp(2.2rem, 5.4vw, 4.8rem)/1.02 var(--display); letter-spacing: -.025em; margin: 0; max-width: 17ch; }
   .band p em { font-weight: 500; }
   .band .by { position: relative; z-index: 1; margin-top: 2.2rem; font: 500 .8rem var(--mono); letter-spacing: .22em; text-transform: uppercase; opacity: .7; }
@@ -145,7 +154,7 @@
   .tile:hover { transform: translateY(-4px); box-shadow: 0 30px 60px -30px rgba(20,18,15,.25); }
   .tile.wide { grid-column: span 3; }
   .tile.hero-tile { grid-column: span 4; background: var(--text); color: var(--bg); border-color: var(--text); }
-  .tile.hero-tile p { color: #b8b2a6; } .tile.hero-tile .k { color: #8a847a; }
+  .tile.hero-tile p { color: color-mix(in srgb, var(--bg) 72%, var(--text)); } .tile.hero-tile .k { color: color-mix(in srgb, var(--bg) 50%, var(--text)); }
   .tile .k { font: 500 .72rem var(--mono); letter-spacing: .22em; color: var(--dim); text-transform: uppercase; }
   .tile h3 { font: 600 clamp(1.8rem, 2.6vw, 2.5rem)/1 var(--display); letter-spacing: -.02em; margin: auto 0 .8rem; }
   .tile p { margin: 0; color: var(--muted); font-size: 1rem; max-width: 32rem; }
@@ -172,6 +181,9 @@
   .caret { display: inline-block; width: .55em; height: 1.05em; background: var(--gold); vertical-align: -2px; animation: blink 1s steps(1) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
 
+  :root[data-theme="night"] .term { border-color: rgba(255,255,255,.14); }
+  :root[data-theme="night"] .tile.hero-tile { background: var(--bg-2); color: var(--text); border-color: var(--line-2); }
+  :root[data-theme="night"] .tile.hero-tile p { color: var(--muted); } :root[data-theme="night"] .tile.hero-tile .k { color: var(--dim); }
   /* contact */
   .contact { display: grid; grid-template-columns: .9fr 1.1fr; gap: clamp(3rem, 6vw, 6rem); align-items: start; }
   form { display: grid; gap: 1rem; padding: 2.2rem; border-radius: 26px; border: 1px solid var(--line); background: var(--bg-2); }
@@ -180,7 +192,7 @@
     border-radius: 14px; padding: 1.45rem 1rem .6rem; outline: none; transition: border-color .25s, box-shadow .25s, background .25s; }
   .field textarea { min-height: 150px; resize: vertical; }
   .field label { position: absolute; left: 1rem; top: 1.05rem; color: var(--dim); font-size: 1rem; pointer-events: none; transition: all .25s var(--ease); }
-  .field input:focus, .field textarea:focus { border-color: var(--flame); box-shadow: 0 0 0 4px rgba(238,90,22,.14); background: #fff; }
+  .field input:focus, .field textarea:focus { border-color: var(--flame); box-shadow: 0 0 0 4px color-mix(in srgb, var(--flame) 16%, transparent); background: var(--bg-2); }
   .field input:focus + label, .field input:not(:placeholder-shown) + label,
   .field textarea:focus + label, .field textarea:not(:placeholder-shown) + label { top: .5rem; font-size: .72rem; color: var(--muted); letter-spacing: .04em; }
   form .btn { justify-self: start; border: 0; cursor: pointer; }
@@ -220,9 +232,9 @@
   <div class="wrap">
     <a class="mark" href="#top" aria-label="cracked home">
       <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
-        <rect width="40" height="40" rx="10" fill="#16161a"/>
-        <path d="M16 13l-6 7 6 7M24 13l6 7-6 7" stroke="#f2ead8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M22 11l-4 18" stroke="#ff5b1f" stroke-width="2.4" stroke-linecap="round"/>
+        <rect width="40" height="40" rx="10" style="fill:var(--text)"/>
+        <path d="M16 13l-6 7 6 7M24 13l6 7-6 7" style="stroke:var(--bg)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M22 11l-4 18" style="stroke:var(--flame)" stroke-width="2.4" stroke-linecap="round"/>
       </svg>
       cracked
     </a>
@@ -232,6 +244,13 @@
       <a href="#capabilities">Capabilities</a>
       <a href="#access">Install</a>
       <a href="#contact">Contact</a>
+      <div class="swatches" role="radiogroup" aria-label="Palette">
+        <button type="button" role="radio" data-t="clay" style="--sw:#ee5a16;--sb:#f4f0e8" aria-label="Clay palette"></button>
+        <button type="button" role="radio" data-t="cobalt" style="--sw:#2a4bff;--sb:#f1f1ed" aria-label="Cobalt palette"></button>
+        <button type="button" role="radio" data-t="sage" style="--sw:#1f6b45;--sb:#edefe7" aria-label="Sage palette"></button>
+        <button type="button" role="radio" data-t="violet" style="--sw:#6a3cff;--sb:#f2f0f7" aria-label="Violet palette"></button>
+        <button type="button" role="radio" data-t="night" style="--sw:#d4ff3a;--sb:#0d0d0c" aria-label="Night palette"></button>
+      </div>
       <a class="pill" href="https://github.com/Awais2805/cracked">GitHub</a>
     </div>
   </div>
@@ -255,12 +274,12 @@
       <div class="orrery reveal d3" aria-hidden="true">
         <svg viewBox="0 0 600 600" fill="none">
           <defs>
-            <radialGradient id="core" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#ee5a16" stop-opacity=".45"/><stop offset="1" stop-color="#ee5a16" stop-opacity="0"/></radialGradient>
-            <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ee5a16" stop-opacity="0"/><stop offset="1" stop-color="#ee5a16" stop-opacity=".6"/></linearGradient>
-            <linearGradient id="goldline" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8c6a2a"/><stop offset="1" stop-color="#ee5a16"/></linearGradient>
+            <radialGradient id="core" cx="50%" cy="50%" r="50%"><stop offset="0" style="stop-color:var(--flame)" stop-opacity=".45"/><stop offset="1" style="stop-color:var(--flame)" stop-opacity="0"/></radialGradient>
+            <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0"><stop offset="0" style="stop-color:var(--flame)" stop-opacity="0"/><stop offset="1" style="stop-color:var(--flame)" stop-opacity=".6"/></linearGradient>
+            <linearGradient id="goldline" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--gold)"/><stop offset="1" style="stop-color:var(--flame)"/></linearGradient>
           </defs>
           
-          <g stroke="#141210">
+          <g style="stroke:var(--text)">
             <circle cx="300" cy="300" r="280" stroke-opacity=".35"/>
             <circle cx="300" cy="300" r="226" stroke-opacity=".12"/>
             <circle cx="300" cy="300" r="150" stroke-opacity=".22"/>
@@ -271,21 +290,21 @@
           </g>
           <g class="rot-r"><rect x="150" y="150" width="300" height="300" transform="rotate(45 300 300)" stroke="url(#goldline)" stroke-opacity=".55"/></g>
           <g class="rot">
-            <circle cx="300" cy="300" r="254" stroke="#8c6a2a" stroke-opacity=".7" stroke-dasharray="1 9"/>
-            <path d="M300 34v16M300 550v16M34 300h16M550 300h16" stroke="#8c6a2a"/>
-            <g font-family="JetBrains Mono, monospace" font-size="10" fill="#8c6a2a" letter-spacing="2.5">
+            <circle cx="300" cy="300" r="254" style="stroke:var(--gold)" stroke-opacity=".7" stroke-dasharray="1 9"/>
+            <path d="M300 34v16M300 550v16M34 300h16M550 300h16" style="stroke:var(--gold)"/>
+            <g font-family="JetBrains Mono, monospace" font-size="10" style="fill:var(--gold)" letter-spacing="2.5">
               <text x="308" y="62">N 000</text><text x="508" y="294">090</text><text x="262" y="548">180</text><text x="62" y="294">270</text>
             </g>
           </g>
-          <g class="rot-r"><path d="M300 150a150 150 0 0 1 130 75" stroke="#ee5a16" stroke-width="2"/><path d="M170 375a150 150 0 0 1-20-75" stroke="#141210" stroke-opacity=".5" stroke-width="2"/></g>
+          <g class="rot-r"><path d="M300 150a150 150 0 0 1 130 75" style="stroke:var(--flame)" stroke-width="2"/><path d="M170 375a150 150 0 0 1-20-75" style="stroke:var(--text)" stroke-opacity=".5" stroke-width="2"/></g>
           <g class="sweep"><path d="M300 300 L580 300 A280 280 0 0 0 542 160 Z" fill="url(#beam)" opacity=".18"/></g>
-          <g fill="#ee5a16"><circle cx="438" cy="190" r="4"/><circle cx="182" cy="438" r="3"/><circle cx="476" cy="396" r="3"/></g>
-          <circle cx="438" cy="190" r="13" stroke="#ee5a16" stroke-opacity=".6"/>
-          <g font-family="JetBrains Mono, monospace" font-size="10" fill="#625d55" letter-spacing="1.5">
+          <g style="fill:var(--flame)"><circle cx="438" cy="190" r="4"/><circle cx="182" cy="438" r="3"/><circle cx="476" cy="396" r="3"/></g>
+          <circle cx="438" cy="190" r="13" style="stroke:var(--flame)" stroke-opacity=".6"/>
+          <g font-family="JetBrains Mono, monospace" font-size="10" style="fill:var(--muted)" letter-spacing="1.5">
             <text x="456" y="184">read()</text><text x="106" y="446">run()</text><text x="486" y="402">edit()</text>
           </g>
-          <g stroke="#141210" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"><path d="M278 268l-32 32 32 32"/><path d="M322 268l32 32-32 32"/></g>
-          <path d="M312 256l-24 88" stroke="#ee5a16" stroke-width="4.5" stroke-linecap="round"/>
+          <g style="stroke:var(--text)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"><path d="M278 268l-32 32 32 32"/><path d="M322 268l32 32-32 32"/></g>
+          <path d="M312 256l-24 88" style="stroke:var(--flame)" stroke-width="4.5" stroke-linecap="round"/>
         </svg>
       </div>
       <div class="scroll-cue">Scroll</div>
@@ -488,6 +507,18 @@
   });
 
   document.getElementById('year').textContent = new Date().getFullYear();
+
+  // palette switcher (remembered per browser)
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  const sw = document.querySelectorAll('.swatches button');
+  const setTheme = (t, save) => {
+    if (t === 'clay') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+    sw.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.t === t)));
+    metaTheme.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    if (save) try { localStorage.setItem('cracked-theme', t); } catch {}
+  };
+  sw.forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.t, true)));
+  setTheme(document.documentElement.dataset.theme || 'clay', false);
 </script>
 </body>
 </html>
