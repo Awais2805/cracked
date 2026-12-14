@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cracked: a terminal coding agent, open source</title>
+<meta name="description" content="cracked is an open-source terminal coding agent. It reads and edits your code, runs commands and keeps going until the task is done.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=EB+Garamond:ital,wght@0,400;0,500;1,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --parchment: #f1e7d0;
+    --parchment-2: #e8dbbd;
+    --ink: #2a1f16;
+    --ink-soft: #5a4a3a;
+    --oxblood: #7b2121;
+    --gold: #a8843f;
+    --gold-soft: #c9ab6a;
+    --night: #1d1712;
+    --rule: rgba(42, 31, 22, .22);
+    --serif: "EB Garamond", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --display: "Cormorant Garamond", "EB Garamond", Georgia, serif;
+    --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    color: var(--ink);
+    font: 400 1.125rem/1.65 var(--serif);
+    background:
+      radial-gradient(ellipse at 20% 0%, rgba(255,255,255,.55), transparent 55%),
+      radial-gradient(ellipse at 100% 100%, rgba(123,33,33,.07), transparent 50%),
+      var(--parchment);
+  }
+  /* paper grain */
+  body::before {
+    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0; opacity: .35;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .35 0 0 0 0 .27 0 0 0 0 .18 0 0 0 .18 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  main, header, footer { position: relative; z-index: 1; }
+  a { color: var(--oxblood); text-decoration-color: var(--gold-soft); text-underline-offset: 3px; }
+  a:hover { color: var(--ink); }
+  .wrap { width: min(1080px, 92vw); margin: 0 auto; }
+
+  /* top bar */
+  .bar { display: flex; align-items: center; justify-content: space-between; padding: 1.4rem 0; border-bottom: 1px solid var(--rule); }
+  .mark { font: 700 1.6rem/1 var(--display); letter-spacing: .04em; color: var(--ink); text-decoration: none; display: flex; align-items: center; gap: .55rem; }
+  .mark svg { width: 30px; height: 30px; }
+  .nav { display: flex; gap: 1.6rem; font: 500 .95rem var(--display); letter-spacing: .14em; text-transform: uppercase; }
+  .nav a { color: var(--ink-soft); text-decoration: none; }
+  .nav a:hover { color: var(--oxblood); }
+
+  /* hero */
+  .hero { display: grid; grid-template-columns: 1.15fr .85fr; gap: 3rem; align-items: center; padding: 5.5rem 0 4.5rem; }
+  .eyebrow { font: 500 .85rem var(--display); letter-spacing: .32em; text-transform: uppercase; color: var(--gold); margin: 0 0 1.1rem; }
+  h1 { font: 600 clamp(3.4rem, 8vw, 6.2rem)/.92 var(--display); margin: 0 0 1.4rem; letter-spacing: -.01em; }
+  h1 em { font-style: italic; color: var(--oxblood); font-weight: 500; }
+  .lede { font-size: 1.3rem; color: var(--ink-soft); max-width: 34rem; margin: 0 0 2.2rem; }
+  .ctas { display: flex; gap: 1rem; flex-wrap: wrap; }
+  .btn {
+    display: inline-flex; align-items: center; gap: .55rem; padding: .85rem 1.5rem; text-decoration: none;
+    font: 600 1rem var(--display); letter-spacing: .14em; text-transform: uppercase; border: 1px solid var(--ink);
+    transition: background .2s, color .2s, transform .2s;
+  }
+  .btn.primary { background: var(--ink); color: var(--parchment); }
+  .btn.primary:hover { background: var(--oxblood); border-color: var(--oxblood); color: var(--parchment); transform: translateY(-1px); }
+  .btn.ghost { color: var(--ink); }
+  .btn.ghost:hover { background: var(--ink); color: var(--parchment); }
+  .btn svg { width: 18px; height: 18px; }
+  .plate { position: relative; }
+  .plate svg { width: 100%; height: auto; display: block; }
+  .plate figcaption { text-align: center; font: italic 500 .95rem var(--display); color: var(--ink-soft); margin-top: .6rem; letter-spacing: .04em; }
+
+  /* ornament divider */
+  .orn { display: flex; align-items: center; gap: 1rem; color: var(--gold); margin: 0 auto; width: min(560px, 80%); }
+  .orn::before, .orn::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, var(--gold-soft), transparent); }
+  .orn span { font: 1.3rem var(--display); }
+
+  /* sections */
+  section { padding: 5rem 0; }
+  .numeral { font: 600 1rem var(--display); letter-spacing: .3em; color: var(--gold); text-transform: uppercase; }
+  h2 { font: 600 clamp(2.2rem, 4.5vw, 3.2rem)/1.05 var(--display); margin: .4rem 0 1.2rem; }
+  h2 em { color: var(--oxblood); font-weight: 500; }
+  .intro { max-width: 40rem; color: var(--ink-soft); font-size: 1.2rem; }
+
+  /* open source */
+  .oss { display: grid; grid-template-columns: .9fr 1.1fr; gap: 3.5rem; align-items: start; }
+  .dropcap::first-letter { float: left; font: 700 4.6rem/.78 var(--display); color: var(--oxblood); padding: .35rem .6rem 0 0; }
+  .seal {
+    border: 1px solid var(--rule); padding: 2rem; background: rgba(255,255,255,.28);
+    box-shadow: inset 0 0 0 6px rgba(241,231,208,.9), inset 0 0 0 7px var(--gold-soft);
+  }
+  .seal h3 { font: 600 1.5rem var(--display); margin: 0 0 1rem; }
+  .seal ul { list-style: none; padding: 0; margin: 0; }
+  .seal li { padding: .65rem 0; border-bottom: 1px dashed var(--rule); display: flex; justify-content: space-between; gap: 1rem; }
+  .seal li:last-child { border-bottom: 0; }
+  .seal li span { color: var(--ink-soft); font-style: italic; }
+
+  /* features */
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--rule); border-left: 1px solid var(--rule); margin-top: 2.5rem; }
+  .card { padding: 2rem 1.8rem 2.2rem; border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); transition: background .25s; }
+  .card:hover { background: rgba(255,255,255,.35); }
+  .card .n { font: 600 .9rem var(--display); color: var(--gold); letter-spacing: .25em; }
+  .card h3 { font: 600 1.55rem/1.15 var(--display); margin: .5rem 0 .6rem; }
+  .card p { margin: 0; color: var(--ink-soft); font-size: 1.05rem; }
+  .card svg { width: 38px; height: 38px; color: var(--oxblood); margin-bottom: .6rem; }
+
+  /* install & demo */
+  .codex { background: var(--night); color: #e9dcc0; border: 1px solid #000; box-shadow: 0 1px 0 var(--gold-soft), 0 18px 40px -22px rgba(42,31,22,.7); }
+  .codex .head { display: flex; align-items: center; justify-content: space-between; padding: .7rem 1rem; border-bottom: 1px solid #3a2e22; font: .8rem var(--mono); color: var(--gold-soft); letter-spacing: .08em; }
+  .codex pre { margin: 0; padding: 1.3rem 1.4rem; overflow-x: auto; font: .92rem/1.75 var(--mono); }
+  .codex .c { color: #8c7a61; }
+  .codex .p { color: var(--gold-soft); }
+  .codex .o { color: #d98a6e; }
+  .codex .k { color: #b7c99a; }
+  .copy { font: .75rem var(--mono); background: transparent; border: 1px solid #5b4935; color: var(--gold-soft); padding: .3rem .7rem; cursor: pointer; letter-spacing: .08em; }
+  .copy:hover { border-color: var(--gold-soft); color: #fff; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin-top: 2.5rem; align-items: start; }
+  .note { margin-top: 1rem; color: var(--ink-soft); font-size: 1.02rem; }
+  .note code, p code { font: .88em var(--mono); background: rgba(42,31,22,.07); padding: .1em .35em; }
+  .typed .line { opacity: 0; transform: translateY(4px); transition: opacity .4s, transform .4s; }
+  .typed .line.on { opacity: 1; transform: none; }
+
+  /* contact */
+  .contact { display: grid; grid-template-columns: .9fr 1.1fr; gap: 3.5rem; }
+  form { display: grid; gap: 1.1rem; }
+  label { font: 600 .85rem var(--display); letter-spacing: .22em; text-transform: uppercase; color: var(--ink-soft); display: grid; gap: .4rem; }
+  input, textarea {
+    font: 1.05rem var(--serif); color: var(--ink); background: rgba(255,255,255,.4); border: 0; border-bottom: 1px solid var(--ink-soft);
+    padding: .7rem .2rem; outline: none; transition: border-color .2s, background .2s;
+  }
+  input:focus, textarea:focus { border-bottom-color: var(--oxblood); background: rgba(255,255,255,.65); }
+  textarea { min-height: 140px; resize: vertical; }
+  .links { list-style: none; padding: 0; margin: 1.6rem 0 0; display: grid; gap: .9rem; }
+  .links a { display: inline-flex; gap: .6rem; align-items: center; font-size: 1.15rem; }
+  .links svg { width: 20px; height: 20px; }
+
+  footer { border-top: 1px solid var(--rule); padding: 2.4rem 0 3rem; color: var(--ink-soft); font-size: .98rem; }
+  footer .wrap { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+  .motto { font: italic 500 1.1rem var(--display); }
+
+  .reveal { opacity: 0; transform: translateY(14px); transition: opacity .8s ease, transform .8s ease; }
+  .reveal.on { opacity: 1; transform: none; }
+  @media (prefers-reduced-motion: reduce) { .reveal, .typed .line { opacity: 1 !important; transform: none !important; transition: none; } html { scroll-behavior: auto; } }
+
+  @media (max-width: 860px) {
+    .hero, .oss, .two, .contact { grid-template-columns: 1fr; }
+    .hero { padding-top: 3rem; }
+    .plate { max-width: 360px; margin: 0 auto; }
+    .grid { grid-template-columns: 1fr 1fr; }
+    .nav { display: none; }
+  }
+  @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+  :focus-visible { outline: 2px solid var(--oxblood); outline-offset: 3px; }
+</style>
+</head>
+<body>
+
+<header class="wrap bar">
+  <a class="mark" href="#top" aria-label="cracked home">
+    <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+      <circle cx="20" cy="20" r="17"/><rect x="8" y="8" width="24" height="24"/><path d="M20 3v34M3 20h34" stroke-width=".8"/><path d="M14 12l-5 8 5 8M26 12l5 8-5 8" stroke="#7b2121" stroke-width="2"/>
+    </svg>
+    cracked
+  </a>
+  <nav class="nav" aria-label="Sections">
+    <a href="#open-source">Open source</a>
+    <a href="#features">Features</a>
+    <a href="#install">Install</a>
+    <a href="#contact">Contact</a>
+    <a href="https://github.com/Awais2805/cracked">GitHub</a>
+  </nav>
+</header>
+
+<main id="top">
+  <div class="wrap hero">
+    <div class="reveal">
+      <p class="eyebrow">Anno MMXXVI · Open source</p>
+      <h1>The art of <em>code,</em> in your terminal.</h1>
+      <p class="lede">cracked is an open-source terminal coding agent. It reads and edits your code, runs commands, delegates to subagents, and keeps going until the work is done, asking before anything risky.</p>
+      <div class="ctas">
+        <a class="btn primary" href="https://github.com/Awais2805/cracked">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+          View on GitHub
+        </a>
+        <a class="btn ghost" href="#install">Install</a>
+      </div>
+    </div>
+    <figure class="plate reveal" aria-label="A geometric study in the manner of a Renaissance notebook">
+      <svg viewBox="0 0 400 420" fill="none" stroke="#2a1f16" stroke-linecap="round">
+        <defs>
+          <radialGradient id="glow" cx="50%" cy="45%" r="55%"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+        </defs>
+        <circle cx="200" cy="200" r="190" fill="url(#glow)" stroke="none"/>
+        <circle cx="200" cy="200" r="172" stroke-width="1.4"/>
+        <circle cx="200" cy="200" r="166" stroke-width=".5" stroke-dasharray="2 5"/>
+        <rect x="52" y="52" width="296" height="296" stroke-width="1.2"/>
+        <g stroke-width=".55" opacity=".75">
+          <path d="M200 28v344M28 200h344M52 52l296 296M348 52 52 348"/>
+          <circle cx="200" cy="200" r="104"/><circle cx="200" cy="200" r="60"/>
+          <path d="M200 28 348 286H52Z"/><path d="M200 372 52 114h296Z"/>
+        </g>
+        <g stroke="#a8843f" stroke-width=".9">
+          <path d="M200 96a104 104 0 0 1 90 52M110 252a104 104 0 0 1-10-52"/>
+          <circle cx="200" cy="96" r="3" fill="#a8843f"/><circle cx="290" cy="148" r="3" fill="#a8843f"/><circle cx="110" cy="252" r="3" fill="#a8843f"/>
+        </g>
+        <!-- the bracket figure: code as the measure of all things -->
+        <g stroke="#7b2121" stroke-width="5" stroke-linejoin="round">
+          <path d="M168 150l-46 50 46 50"/><path d="M232 150l46 50-46 50"/>
+        </g>
+        <path d="M214 138l-28 124" stroke="#2a1f16" stroke-width="3.2"/>
+        <g font-family="Cormorant Garamond, Georgia, serif" font-style="italic" font-size="13" fill="#5a4a3a" stroke="none">
+          <text x="210" y="44">ratio · I</text>
+          <text x="356" y="206">II</text>
+          <text x="60" y="370">fig. iii: the measure of code</text>
+          <text x="300" y="370">MMXXVI</text>
+        </g>
+        <g font-family="JetBrains Mono, monospace" font-size="9" fill="#8a7458" stroke="none" opacity=".8">
+          <text x="64" y="70">read()</text><text x="300" y="70">edit()</text><text x="64" y="336">run()</text><text x="300" y="336">done.</text>
+        </g>
+      </svg>
+      <figcaption>Studio della misura del codice</figcaption>
+    </figure>
+  </div>
+
+  <div class="orn" aria-hidden="true"><span>❦</span></div>
+
+  <section id="open-source" class="wrap oss">
+    <div class="reveal">
+      <div class="numeral">I · Liber</div>
+      <h2>Free, open, and <em>yours</em> to study.</h2>
+    </div>
+    <div class="reveal">
+      <p class="dropcap">Every line of cracked is open source. Read how it plans, how it asks permission and how it edits your files. Fork it, bend it to your workshop, and send back what you improve. A tool you trust with your code should be one you can read.</p>
+      <div class="seal">
+        <h3>The commons</h3>
+        <ul>
+          <li><a href="https://github.com/Awais2805/cracked">Source code</a><span>read every line</span></li>
+          <li><a href="https://github.com/Awais2805/cracked/issues">Issues</a><span>report a bug, ask for a feature</span></li>
+          <li><a href="https://github.com/Awais2805/cracked/pulls">Pull requests</a><span>contributions welcome</span></li>
+          <li><a href="https://github.com/Awais2805/cracked#readme">Documentation</a><span>the full manual</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="orn" aria-hidden="true"><span>✠</span></div>
+
+  <section id="features" class="wrap">
+    <div class="reveal">
+      <div class="numeral">II · Artes</div>
+      <h2>A workshop of <em>apprentices.</em></h2>
+      <p class="intro">Like a Renaissance bottega, cracked runs on a master and its apprentices. You set the commission; it divides the work, keeps the records, and asks your seal before anything irreversible.</p>
+    </div>
+    <div class="grid">
+      <article class="card reveal">
+        <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="20" cy="10" r="5"/><circle cx="9" cy="30" r="4"/><circle cx="20" cy="30" r="4"/><circle cx="31" cy="30" r="4"/><path d="M20 15v11M18 14l-8 12M22 14l8 12"/></svg>
+        <div class="n">I</div><h3>Subagents</h3>
+        <p>Send apprentices out in parallel or in the background, then resume them later. Explore and Plan agents are read-only, enforced in code.</p>
+      </article>
+      <article class="card reveal">
+        <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 8h18l6 6v18H8z"/><path d="M26 8v6h6M13 20h14M13 25h14M13 15h7"/></svg>
+        <div class="n">II</div><h3>Many chats</h3>
+        <p>Keep several conversations at once. Resume, fork and rename them, and rewind code and conversation to any earlier prompt.</p>
+      </article>
+      <article class="card reveal">
+        <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 6h16a4 4 0 0 1 4 4v24H14a4 4 0 0 1-4-4z"/><path d="M10 30a4 4 0 0 1 4-4h16M15 12h10M15 17h8"/></svg>
+        <div class="n">III</div><h3>Memory</h3>
+        <p><code>CRACKED.md</code> files at user, project and folder level, with <code>@imports</code>. Add a note with <code>#</code> and it remembers.</p>
+      </article>
+      <article class="card reveal">
+        <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M20 4l13 5v10c0 9-6 14-13 17C13 33 7 28 7 19V9z"/><path d="M14 20l4 4 8-9"/></svg>
+        <div class="n">IV</div><h3>Permission &amp; trust</h3>
+        <p>Allow, ask and deny rules, plan mode, and a one-time trust check before a project's hooks or servers ever run.</p>
+      </article>
+      <article class="card reveal">
+        <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M14 6v8a6 6 0 0 0 12 0V6M20 20v14M16 34h8"/><path d="M11 6h6M23 6h6"/></svg>
+        <div class="n">V</div><h3>Hooks &amp; MCP</h3>
+        <p>Run your own scripts on every event, and connect tools over MCP with per-project approval.</p>
+      </article>
+      <article class="card reveal">
+        <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M20 5l4 9 10 1-7.5 7 2 10L20 27l-8.5 5 2-10L6 15l10-1z"/></svg>
+        <div class="n">VI</div><h3>Commands, skills, plugins</h3>
+        <p>Write your own slash commands, teach it skills, and bundle them as plugins in <code>.cracked/</code>.</p>
+      </article>
+    </div>
+  </section>
+
+  <div class="orn" aria-hidden="true"><span>❧</span></div>
+
+  <section id="install" class="wrap">
+    <div class="reveal">
+      <div class="numeral">III · Opus</div>
+      <h2>Set up the <em>workshop.</em></h2>
+      <p class="intro">You need Node.js 22 or newer and git. Build from source, link the launcher, add your key.</p>
+    </div>
+    <div class="two">
+      <div class="reveal">
+        <div class="codex">
+          <div class="head"><span>install</span><button class="copy" data-copy="install-code" type="button">copy</button></div>
+<pre id="install-code"><span class="c"># clone and build</span>
+<span class="p">$</span> git clone https://github.com/Awais2805/cracked
+<span class="p">$</span> cd cracked && npm ci && npm run build
+<span class="p">$</span> ln -sf "$PWD/bin/cracked" ~/.local/bin/cracked
+
+<span class="c"># add your API key, then check the setup</span>
+<span class="p">$</span> mkdir -p ~/.config/cracked
+<span class="p">$</span> printf '%s' 'YOUR_KEY' > ~/.config/cracked/key
+<span class="p">$</span> chmod 600 ~/.config/cracked/key
+<span class="p">$</span> cracked doctor</pre>
+        </div>
+        <p class="note">Then run <code>cracked</code> in any project. <code>cracked -c</code> continues your last chat; <code>cracked -p "…"</code> answers once and exits.</p>
+      </div>
+      <div class="reveal">
+        <div class="codex typed" id="demo" aria-label="Example cracked session">
+          <div class="head"><span>~/atelier · cracked</span><span>v0.1.0</span></div>
+<pre><span class="line"><span class="p">›</span> add a --json flag to the export command</span>
+<span class="line"><span class="c">  ⎿ Read src/cli.ts · 362 lines</span></span>
+<span class="line"><span class="c">  ⎿ Grep "export" · 4 matches</span></span>
+<span class="line"><span class="o">  ◆ Edit src/cli.ts</span>  <span class="k">+14 −2</span></span>
+<span class="line"><span class="c">    allow this edit?</span> <span class="k">yes</span></span>
+<span class="line"><span class="o">  ◆ Bash npm test</span>  <span class="k">541 passed</span></span>
+<span class="line"> </span>
+<span class="line">Added <span class="k">--json</span>: export now prints one JSON</span>
+<span class="line">object per record. Tests pass.</span></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="orn" aria-hidden="true"><span>✦</span></div>
+
+  <section id="contact" class="wrap contact">
+    <div class="reveal">
+      <div class="numeral">IV · Epistula</div>
+      <h2>Write to the <em>workshop.</em></h2>
+      <p class="intro">Questions, ideas, a bug you found, or work you'd like to share? Send a letter.</p>
+      <ul class="links">
+        <li><a href="https://github.com/Awais2805">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+          github.com/Awais2805</a></li>
+        <li><a href="https://github.com/Awais2805/cracked/issues/new">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>
+          Open an issue</a></li>
+      </ul>
+    </div>
+    <form class="reveal" id="letter" novalidate>
+      <label>Your name<input name="name" autocomplete="name" required></label>
+      <label>Subject<input name="subject" required placeholder="A question about subagents"></label>
+      <label>Message<textarea name="message" required></textarea></label>
+      <div><button class="btn primary" type="submit">Send the letter</button></div>
+      <p class="note" id="letter-note">Your letter opens as a GitHub issue, ready for you to post.</p>
+    </form>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span class="motto">Ars longa, code brevis.</span>
+    <span>cracked is open source · <a href="https://github.com/Awais2805/cracked">github.com/Awais2805/cracked</a> · <span id="year">2026</span></span>
+  </div>
+</footer>
+
+<script>
+  // reveal on scroll
+  const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('on'); io.unobserve(e.target); } }), { threshold: .12 });
+  document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
+
+  // terminal demo: lines appear one by one when it scrolls into view
+  const demo = document.getElementById('demo');
+  new IntersectionObserver((es, obs) => {
+    if (!es[0].isIntersecting) return;
+    obs.disconnect();
+    demo.querySelectorAll('.line').forEach((l, i) => setTimeout(() => l.classList.add('on'), 260 * i));
+  }, { threshold: .4 }).observe(demo);
+
+  // copy buttons
+  document.querySelectorAll('.copy').forEach((b) => b.addEventListener('click', async () => {
+    const text = document.getElementById(b.dataset.copy).innerText.split('\n').filter((l) => !l.startsWith('#')).map((l) => l.replace(/^\$ /, '')).join('\n').trim();
+    try { await navigator.clipboard.writeText(text); b.textContent = 'copied'; } catch { b.textContent = 'select & copy'; }
+    setTimeout(() => (b.textContent = 'copy'), 1600);
+  }));
+
+  // contact: open a prefilled GitHub issue (no backend, no email harvesting)
+  document.getElementById('letter').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const name = (f.get('name') || '').toString().trim();
+    const subject = (f.get('subject') || '').toString().trim();
+    const message = (f.get('message') || '').toString().trim();
+    const note = document.getElementById('letter-note');
+    if (!name || !subject || !message) { note.textContent = 'Please fill in your name, a subject and a message.'; return; }
+    const body = `${message}\n\n— ${name}`;
+    const url = 'https://github.com/Awais2805/cracked/issues/new?title=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+    window.open(url, '_blank', 'noopener');
+    note.textContent = 'Opened on GitHub. Post it there to send.';
+  });
+
+  document.getElementById('year').textContent = new Date().getFullYear();
+</script>
+</body>
+</html>
