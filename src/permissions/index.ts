@@ -17,7 +17,14 @@ import picomatch from 'picomatch';
 import { updateSettingsFile } from '../config/settings.js';
 import { mcpToolName, serverSegment } from '../mcp/names.js';
 import type { Config, PermissionManager, PermissionMode, Tool, ToolContext } from '../types.js';
-import { isReadOnlySimpleCommand, normalizeCommand, parseCommand, type CommandSegment } from '../tools/bashParse.js';
+import { isReadOnlySimpleCommand, normalizeCommand, parseCommand, segmentPathWords, type CommandSegment } from '../tools/bashParse.js';
+import { isSensitivePath } from './sensitive.js';
+
+/** Read-only tools that send data off the machine: never auto-allowed, since a URL can carry stolen data. */
+export const NETWORK_TOOLS = new Set(['WebFetch']);
+
+/** Paths outside the workspace that read-only commands may still touch without asking. */
+const HARMLESS_PATHS = new Set(['/dev/null', '/dev/stdin', '/dev/stdout', '/dev/stderr', '-']);
 
 /** Tools whose rule content is a path they read. A "Read(...)" rule applies to all of them. */
 export const READ_PATH_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
@@ -95,9 +102,9 @@ function escapeGlob(s: string): string {
   return s.replace(/[*?[\]{}()!+@\\]/g, '\\$&');
 }
 
-function expandHomePath(p: string): string {
-  if (p === '~') return os.homedir();
-  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
+function expandHomePath(p: string, home: string = os.homedir()): string {
+  if (p === '~') return home;
+  if (p.startsWith('~/')) return path.join(home, p.slice(2));
   return p;
 }
 
@@ -213,7 +220,45 @@ function bashMatchesAny(rules: string[], command: string, root: string): boolean
   return rules.some((r) => candidates.some((c) => matchRule(r, 'Bash', c, root)));
 }
 
-function bashAllowed(rules: string[], command: string, root: string): boolean {
+/**
+ * Where a read-only shell command reads from: 'inside' when every path it names resolves inside the
+ * workspace, 'outside' when one may not, 'sensitive' when one is (or may expand to) a credential file.
+ * `cd` is followed, and each path is resolved both from the starting directory and from the tracked
+ * one, since a `cd` inside a pipeline does not carry over.
+ */
+export function bashPathScope(command: string, cwd: string, roots: string[], home: string = os.homedir()): 'inside' | 'outside' | 'sensitive' {
+  const parsed = parseCommand(command);
+  let tracked = cwd;
+  let worst: 'inside' | 'outside' | 'sensitive' = 'inside';
+  const consider = (abs: string) => {
+    const real = realpathLoose(abs);
+    if ([abs, real].some((p) => isSensitivePath(p, home))) worst = 'sensitive';
+    else if (worst === 'inside' && !HARMLESS_PATHS.has(abs) && ![abs, real].every((p) => insideAny(p, roots))) worst = 'outside';
+  };
+  const resolveWord = (from: string, w: string) => path.resolve(from, expandHomePath(w, home));
+  const segments: CommandSegment[] = [];
+  const collect = (text: string, depth: number) => {
+    for (const seg of parseCommand(text).segments) {
+      segments.push(seg);
+      if (seg.hasSubstitution && depth < 5) for (const body of substitutionBodies(seg.text)) collect(body, depth + 1);
+    }
+  };
+  collect(command, 0);
+  if (!parsed.balanced) return 'outside';
+  for (const seg of segments) {
+    const { cmd, paths, dynamic } = segmentPathWords(seg);
+    if (dynamic && worst === 'inside') worst = 'outside';
+    for (const w of paths) {
+      if (HARMLESS_PATHS.has(w)) continue;
+      consider(resolveWord(cwd, w));
+      if (tracked !== cwd) consider(resolveWord(tracked, w));
+    }
+    if (cmd === 'cd' || cmd === 'pushd') tracked = resolveWord(tracked, paths[0] ?? '~');
+  }
+  return worst;
+}
+
+function bashAllowed(rules: string[], command: string, root: string, readOnlyScope: (segment: string) => string = () => 'inside'): boolean {
   // A rule that matches the whole command line exactly (no prefix wildcard) allows it as written.
   for (const r of rules) {
     const p = parseRule(r);
@@ -224,7 +269,7 @@ function bashAllowed(rules: string[], command: string, root: string): boolean {
   const parsed = parseCommand(command);
   if (!parsed.balanced || parsed.segments.length === 0) return false;
   return parsed.segments.every((seg: CommandSegment) => {
-    if (isReadOnlySimpleCommand(seg)) return true;
+    if (isReadOnlySimpleCommand(seg) && readOnlyScope(seg.text) === 'inside') return true;
     // A prefix rule cannot vouch for commands hidden inside substitutions.
     if (seg.hasSubstitution) return false;
     return rules.some((r) => matchRule(r, 'Bash', seg.text, root));
@@ -267,6 +312,14 @@ function realpathLoose(p: string): string {
     }
   }
   return p;
+}
+
+/** Allow rules that name a specific path ("Read(~/notes/**)"), as opposed to a bare name like "Read(*.md)". */
+function pathSpecificAllow(allow: string[]): string[] {
+  return allow.filter((r) => {
+    const c = parseRule(r)?.content?.trim().replace(/^\.\//, '');
+    return !!c && c !== '*' && (c.includes('/') || c === '~');
+  });
 }
 
 function insideAny(abs: string, roots: string[]): boolean {
@@ -352,10 +405,43 @@ export function createPermissionManager(config: Config): CrackedPermissionManage
     }
 
     const readOnly = safe(() => !!tool.isReadOnly(input), false);
+    const cwdNow = safe(() => ctx.getCwd(), config.cwd) || config.cwd;
+
+    // Credentials: always ask, whatever the allow rules say (deny rules and bypass mode were handled above).
+    if (READ_PATH_TOOLS.has(name) || EDIT_PATH_TOOLS.has(name)) {
+      const { absPaths } = contentFor(tool, input, ctx);
+      if ((absPaths ?? []).some((p) => isSensitivePath(p))) {
+        return { decision: 'ask', reason: 'This file may hold credentials (keys, tokens, .env).' };
+      }
+    }
+    if (name === 'Bash') {
+      const cmd = safe(() => tool.ruleContent?.(input), undefined);
+      if (typeof cmd === 'string' && bashPathScope(cmd, cwdNow, workspaceRoots()) === 'sensitive') {
+        return { decision: 'ask', reason: 'The command touches a file that may hold credentials (keys, tokens, .env).' };
+      }
+    }
+
+    // Reads outside the workspace need approval unless a path-specific allow rule covers them.
+    const readOutside = (): boolean => {
+      if (!READ_PATH_TOOLS.has(name)) return false;
+      const { absPaths } = contentFor(tool, input, ctx);
+      const roots = workspaceRoots();
+      if (!(absPaths ?? []).some((p) => !insideAny(p, roots))) return false;
+      return !absPaths!.every((p) => pathSpecificAllow(rules.allow).some((r) => matchRule(r, name, p, config.cwd)));
+    };
+    const networkUnapproved = (): boolean => NETWORK_TOOLS.has(name) && !matchesAny(rules.allow, tool, input, ctx);
 
     if (mode === 'plan') {
       if (!readOnly) return { decision: 'deny', reason: 'Plan mode is active: only read-only tools may run. Finish the plan and call ExitPlanMode.' };
       if (matchesAny(rules.ask, tool, input, ctx)) return { decision: 'ask', reason: 'An ask rule matches this action.' };
+      if (readOutside()) return { decision: 'ask', reason: 'The path is outside the working directory and added directories.' };
+      if (networkUnapproved()) return { decision: 'ask', reason: 'Fetching a URL sends data off this machine; approve the domain first.' };
+      if (name === 'Bash') {
+        const cmd = safe(() => tool.ruleContent?.(input), undefined);
+        if (typeof cmd === 'string' && !bashAllowed(rules.allow, cmd, config.cwd, (seg) => bashPathScope(seg, cwdNow, workspaceRoots()))) {
+          return { decision: 'ask', reason: 'The command reads outside the working directory.' };
+        }
+      }
       return { decision: 'allow', reason: 'Read-only action in plan mode.' };
     }
 
@@ -368,10 +454,7 @@ export function createPermissionManager(config: Config): CrackedPermissionManage
       if (outside) {
         // Only a path-specific allow rule can pre-approve writes outside the workspace.
         // A bare name such as `Edit(*.md)` matches at any depth, so it only vouches for files inside the workspace.
-        const specific = rules.allow.filter((r) => {
-          const c = parseRule(r)?.content?.trim().replace(/^\.\//, '');
-          return !!c && c !== '*' && (c.includes('/') || c === '~');
-        });
+        const specific = pathSpecificAllow(rules.allow);
         if (absPaths!.every((p) => specific.some((r) => matchRule(r, name, p, config.cwd)))) {
           return { decision: 'allow', reason: 'A path rule allows writing outside the workspace.' };
         }
@@ -381,7 +464,7 @@ export function createPermissionManager(config: Config): CrackedPermissionManage
 
     if (name === 'Bash') {
       const cmd = safe(() => tool.ruleContent?.(input), undefined);
-      if (typeof cmd === 'string' && bashAllowed(rules.allow, cmd, config.cwd)) {
+      if (typeof cmd === 'string' && bashAllowed(rules.allow, cmd, config.cwd, (seg) => bashPathScope(seg, cwdNow, workspaceRoots()))) {
         return { decision: 'allow', reason: 'Allowed by rules (or read-only).' };
       }
       if (typeof cmd !== 'string' && matchesAny(rules.allow, tool, input, ctx)) return { decision: 'allow', reason: 'An allow rule matches.' };
@@ -389,6 +472,14 @@ export function createPermissionManager(config: Config): CrackedPermissionManage
       return { decision: 'allow', reason: 'An allow rule matches this action.' };
     }
 
+    if (readOutside()) return { decision: 'ask', reason: 'The path is outside the working directory and added directories.' };
+    if (NETWORK_TOOLS.has(name)) return { decision: 'ask', reason: 'Fetching a URL sends data off this machine; approve the domain first.' };
+    if (readOnly && name === 'Bash') {
+      const cmd = safe(() => tool.ruleContent?.(input), undefined);
+      if (typeof cmd !== 'string' || bashPathScope(cmd, cwdNow, workspaceRoots()) !== 'inside') {
+        return { decision: 'ask', reason: 'The command reads outside the working directory.' };
+      }
+    }
     if (readOnly) return { decision: 'allow', reason: 'Read-only action.' };
     if (mode === 'acceptEdits' && EDIT_PATH_TOOLS.has(name)) return { decision: 'allow', reason: 'File edits inside the workspace are auto-accepted.' };
     return { decision: 'ask', reason: 'This action needs approval.' };

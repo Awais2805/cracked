@@ -28,6 +28,7 @@ import type {
 import { ApiError, isContextOverflowError, streamMessage, type Connection } from '../api/client.js';
 import { costUsd, modelInfo, resolveModel } from '../api/models.js';
 import { compactMessages } from './compact.js';
+import { guardToolResult } from './injection.js';
 import { estimateTokens, estimateToolTokens } from './tokens.js';
 
 export const DEFAULT_MAX_OUTPUT_TOKENS = 32000;
@@ -850,7 +851,7 @@ export class Agent implements AgentApi {
       result = { ...result, content: '(no output)' };
     }
     emit({ type: 'tool_end', id: block.id, name: block.name, result, durationMs: Date.now() - started });
-    const out: ToolResultBlock = { type: 'tool_result', tool_use_id: block.id, content: result.content };
+    const out: ToolResultBlock = { type: 'tool_result', tool_use_id: block.id, content: guardToolResult(block.name, result.content) };
     if (result.isError) out.is_error = true;
     return out;
   }

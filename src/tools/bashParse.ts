@@ -205,11 +205,12 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 const SIMPLE_READONLY = new Set([
   'ls', 'cat', 'head', 'tail', 'wc', 'pwd', 'echo', 'printf', 'grep', 'egrep', 'fgrep', 'which', 'file', 'stat',
-  'du', 'df', 'cd', 'tree', 'basename', 'dirname', 'realpath', 'readlink', 'true', 'false', 'date', 'uname', 'whoami',
-  'id', 'hostname', 'nproc', 'uptime', 'diff', 'cmp', 'cut', 'tr', 'nl', 'uniq', 'type', 'ps', 'free', 'lscpu',
+  'du', 'df', 'cd', 'tree', 'basename', 'dirname', 'realpath', 'readlink', 'true', 'false', 'uname', 'whoami',
+  'id', 'nproc', 'uptime', 'diff', 'cmp', 'cut', 'tr', 'nl', 'uniq', 'type', 'ps', 'free', 'lscpu',
   'md5sum', 'sha1sum', 'sha256sum', 'cksum', 'column', 'jq', 'test', '[',
 ]);
 
+const HOSTNAME_READ_FLAGS = new Set(['-s', '--short', '-f', '--fqdn', '--long', '-i', '--ip-address', '-I', '--all-ip-addresses', '-d', '--domain', '-A', '--all-fqdns', '-a', '--alias']);
 const FIND_UNSAFE = new Set(['-exec', '-execdir', '-ok', '-okdir', '-delete', '-fprint', '-fprint0', '-fprintf', '-fls']);
 const GIT_READONLY = new Set(['status', 'log', 'diff', 'show', 'branch', 'rev-parse', 'ls-files', 'blame', 'remote', 'tag', 'describe', 'shortlog', 'config']);
 const GIT_BRANCH_SAFE_FLAGS = new Set(['-a', '-r', '-v', '-vv', '-l', '--list', '--all', '--remotes', '--show-current', '--merged', '--no-merged', '--contains', '--no-contains', '--verbose', '--no-color', '--color']);
@@ -228,6 +229,9 @@ function isReadOnlySegment(seg: CommandSegment): boolean {
   if (cmd === 'git') return isReadOnlyGit(args);
   if (cmd === 'command') return args[0] === '-v' || args[0] === '-V';
   if (cmd === 'uniq') return uniqPositionals(args) <= 1; // a second operand is an output file
+  // `date -s` / `date --set` and `hostname NAME` change the system; only their read forms are read-only.
+  if (cmd === 'date') return !args.some((a) => a === '-s' || a.startsWith('--set') || (/^-[a-zA-Z]*s/.test(a) && !a.startsWith('--')));
+  if (cmd === 'hostname') return args.every((a) => HOSTNAME_READ_FLAGS.has(a));
   if (cmd === 'tail') return !args.some((a) => a === '-f' || a === '-F' || a.startsWith('--follow'));
   if (SIMPLE_READONLY.has(cmd)) return true;
   return false;
@@ -276,6 +280,43 @@ export function isReadOnlyCommand(command: string): boolean {
 /** Exposed so the permission manager can treat read-only subcommands of a compound command as allowed. */
 export function isReadOnlySimpleCommand(seg: CommandSegment): boolean {
   return isReadOnlySegment(seg);
+}
+
+/**
+ * The words of a simple command that may name files, for path checks on read-only commands:
+ * every operand, plus the value of `--flag=value`. Over-approximates on purpose (a grep pattern is
+ * treated as a path too); the caller only uses it to decide whether to ask first.
+ * `cd` is the command when the segment changes directory; `dynamic` is set when a word holds a
+ * shell expansion (`$VAR`, `${...}`) whose value cannot be known here.
+ */
+export function segmentPathWords(seg: CommandSegment): { cmd: string; paths: string[]; dynamic: boolean } {
+  const words = tokenize(seg.text);
+  const cmd = words[0] ?? '';
+  const paths: string[] = [];
+  let dynamic = /\$[A-Za-z_{0-9@*#?$!-]/.test(seg.text);
+  let operandsOnly = false;
+  for (const w of words.slice(1)) {
+    if (!operandsOnly && w === '--') { operandsOnly = true; continue; }
+    // Redirections: `<file` reads a file; `>`/`2>&1`-style targets are judged by hasWriteRedirect.
+    if (/^\d*<+/.test(w)) {
+      const target = w.replace(/^\d*<+/, '');
+      if (target) paths.push(target);
+      continue;
+    }
+    if (/^(\d*|&)>/.test(w)) {
+      const target = w.replace(/^(\d*|&)>+&?/, '');
+      if (target && !/^\d+$/.test(target)) paths.push(target);
+      continue;
+    }
+    if (!operandsOnly && w.startsWith('-')) {
+      const eq = w.indexOf('=');
+      if (eq > 0 && w.length > eq + 1) paths.push(w.slice(eq + 1));
+      continue;
+    }
+    if (w) paths.push(w);
+  }
+  if (cmd === 'cd' && paths.length === 0) paths.push('~');
+  return { cmd, paths, dynamic };
 }
 
 // ───────────────────────────── rule suggestion ─────────────────────────────

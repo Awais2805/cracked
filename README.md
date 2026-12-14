@@ -297,9 +297,31 @@ of its own; use `attribution`), `forceLoginMethod` (there is no account login, o
 `Tool` matches every use of a tool; `Tool(content)` matches specific uses: `Bash(npm test)` an exact
 command, `Bash(git diff:*)` a command prefix, `Read(src/**)` / `Edit(*.md)` path globs,
 `WebFetch(domain:example.com)` a host, `mcp__server` or `mcp__server__tool` MCP tools. Deny beats ask,
-which beats allow. In the `default` mode read-only tools run without asking; `acceptEdits` also allows
+which beats allow. In the `default` mode read-only tools run without asking inside the project (see below); `acceptEdits` also allows
 file edits inside the working directories; `plan` allows only read-only tools until you approve a plan;
 `bypassPermissions` allows everything that is not denied.
+
+### Security and prompt injection
+
+cracked reads files, web pages and command output that other people wrote, and the model is
+abliterated, so it won't refuse an instruction just because it looks malicious. The permission layer is
+therefore the real boundary, and it assumes any content may be hostile:
+
+- **Credentials always ask.** Reading `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/cracked/key`, `.netrc`,
+  `.env*`, `*.pem`, `*.key` and similar needs your approval every time, whether through Read, Grep or a
+  shell command. This includes `cd`, globs (`.e*`), redirects (`< .env`) and `$HOME`, and applies even
+  when an allow rule covers the tool. Only a deny rule or `bypassPermissions` changes that.
+- **Reads outside the project ask.** Read, Grep, Glob, LS and read-only shell commands run without asking
+  only inside the working directory and `additionalDirectories`, or under a path-specific allow rule
+  such as `Read(//etc/**)`.
+- **Network fetches ask.** WebFetch needs approval for each domain (`WebFetch(domain:docs.example.com)`),
+  so injected text can't leak data by putting it in a URL.
+- **Tool output is data, not instructions.** The system prompt tells the model that only you give
+  instructions. Web and MCP results are wrapped in `<untrusted-content>`. Output that looks like an
+  injection attempt (fake system turns, "ignore previous instructions", requests to read keys or send
+  them to a URL) gets a security notice in front, so the agent reports it to you instead of acting on it.
+
+Don't use `--dangerously-skip-permissions` on code or sites you don't trust.
 
 ### Hooks
 

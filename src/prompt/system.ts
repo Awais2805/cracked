@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Config, ExtensionRegistry, Tool } from '../types.js';
+import { SECURITY_PROMPT } from '../core/injection.js';
 import { startupMemoryFiles } from './memory.js';
 
 const GIT_STATUS_MAX_LINES = 40;
@@ -192,6 +193,9 @@ export async function buildSystemPrompt(config: Config, ext: ExtensionRegistry, 
 
   // (b) harness notes
   parts.push(toolsSection(tools));
+
+  // (b2) prompt-injection rules: always present, whatever the base prompt says
+  parts.push(SECURITY_PROMPT);
 
   // (c) environment
   parts.push(environmentSection(config));
