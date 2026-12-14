@@ -6,8 +6,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cracked: the open agent for offensive security</title>
 <meta name="description" content="cracked is an open-source autonomous agent for offensive security, built on an abliterated model. It runs recon, works through findings and writes the report, within the scope you set.">
-<meta name="theme-color" content="#f6f7f2">
-<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#0d0e0c">
+<meta name="color-scheme" content="dark">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="canonical" href="https://awais2805.github.io/cracked/">
@@ -26,243 +26,303 @@
 <meta name="twitter:image" content="https://awais2805.github.io/cracked/og.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Antonio:wght@300;400;600&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="preload" as="image" href="img/helmet.webp">
 <style>
-  /* One palette, taken from the cracked TUI (src/ui/theme.ts). Page: light theme. Terminals: dark theme. */
+  /* One palette: the cracked TUI dark theme (src/ui/theme.ts). Violet carries the imagery, lime marks the brand. */
   :root {
-    --paper: #f6f7f2;
-    --card: #ffffff;
-    --ink: #1f1f1f;
-    --muted: #5f5f5f;
-    --faint: #8a8a8a;
-    --green: #4d8a00;
-    --line: rgba(31, 31, 31, .1);
-    --line-2: rgba(31, 31, 31, .18);
-    /* TUI dark theme, used only inside terminals */
-    --t-bg: #121411;
-    --t-text: #e6e6e6;
-    --t-muted: #9a9a9a;
-    --t-faint: #5e5e5e;
-    --t-lime: #b6ff3b;
-    --t-violet: #8b5cf6;
-    --t-ok: #4ade80;
-    --t-err: #f87171;
-    --t-warn: #facc15;
+    --bg: #0d0e0c;
+    --bg-2: #121411;
+    --panel: #171916;
+    --text: #e6e6e6;
+    --muted: #9a9a9a;
+    --faint: #5e5e5e;
+    --lime: #b6ff3b;
+    --violet: #8b5cf6;
+    --violet-hi: #c4b5fd;
+    --ok: #4ade80;
+    --err: #f87171;
+    --warn: #facc15;
+    --line: rgba(230, 230, 230, .09);
+    --line-2: rgba(230, 230, 230, .18);
     --ease: cubic-bezier(.22, 1, .36, 1);
-    --head: "Inter Tight", "Inter", -apple-system, system-ui, sans-serif;
+    --disp: "Antonio", "Arial Narrow", "Roboto Condensed", Impact, sans-serif;
     --sans: "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   }
   * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; background: var(--paper); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
-  body { margin: 0; color: var(--ink); font: 400 1.0625rem/1.6 var(--sans); background: var(--paper); }
-  ::selection { background: var(--green); color: #fff; }
+  html { scroll-behavior: smooth; background: var(--bg); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  body { margin: 0; color: var(--text); font: 400 1.0625rem/1.6 var(--sans); background: var(--bg); overflow-x: hidden; }
+  ::selection { background: var(--lime); color: var(--bg); }
   a { color: inherit; text-decoration: none; }
-  .wrap { width: min(1120px, 90vw); margin: 0 auto; }
-  code { font: .88em var(--mono); background: rgba(31,31,31,.06); padding: .1em .38em; border-radius: 5px; }
-  .skip { position: absolute; left: -999px; top: 8px; z-index: 100; background: var(--ink); color: var(--paper); padding: .6rem 1rem; border-radius: 8px; }
+  img { display: block; max-width: 100%; height: auto; }
+  .wrap { width: min(1200px, 90vw); margin: 0 auto; }
+  code { font: .88em var(--mono); background: rgba(230,230,230,.07); padding: .1em .38em; border-radius: 4px; color: var(--text); }
+  .skip { position: absolute; left: -999px; top: 8px; z-index: 100; background: var(--lime); color: var(--bg); padding: .6rem 1rem; border-radius: 4px; }
   .skip:focus { left: 12px; }
-  :focus-visible { outline: 2px solid var(--green); outline-offset: 3px; border-radius: 6px; }
-
-  /* nav */
-  .nav { position: sticky; top: 0; z-index: 50; background: rgba(246,247,242,.82); backdrop-filter: saturate(180%) blur(18px); -webkit-backdrop-filter: saturate(180%) blur(18px); border-bottom: 1px solid var(--line); }
-  .nav .wrap { height: 60px; display: flex; align-items: center; justify-content: space-between; }
-  .mark { display: flex; align-items: center; gap: .55rem; font: 600 1.05rem var(--mono); letter-spacing: -.01em; }
-  .mark svg { width: 24px; height: 24px; }
-  .links { display: flex; align-items: center; gap: 2rem; font-size: .9rem; color: var(--muted); }
-  .links a:hover { color: var(--ink); }
-  .btn { display: inline-flex; align-items: center; gap: .5rem; padding: .72rem 1.25rem; border-radius: 10px; font: 500 .95rem var(--sans); border: 1px solid transparent; transition: transform .3s var(--ease), background .2s, border-color .2s; cursor: pointer; }
-  .btn svg { width: 17px; height: 17px; }
-  .btn-ink { background: var(--ink); color: var(--paper); }
-  .btn-ink:hover { background: #000; transform: translateY(-1px); }
-  .btn-line { border-color: var(--line-2); color: var(--ink); background: var(--card); }
-  .btn-line:hover { border-color: var(--ink); transform: translateY(-1px); }
-  .btn-sm { padding: .45rem .9rem; font-size: .86rem; border-radius: 8px; }
+  :focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
 
   /* type */
-  .eyebrow { font: 500 .78rem var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--green); }
-  h1, h2, h3 { font-family: var(--head); letter-spacing: -.035em; margin: 0; }
-  h1 { font-weight: 700; font-size: clamp(3rem, 8.4vw, 6.6rem); line-height: .94; }
-  h2 { font-weight: 600; font-size: clamp(2.2rem, 4.8vw, 3.8rem); line-height: 1; }
-  h3 { font-weight: 600; font-size: 1.3rem; letter-spacing: -.02em; line-height: 1.2; }
-  .green { color: var(--green); }
-  .lede { font-size: clamp(1.1rem, 1.5vw, 1.3rem); color: var(--muted); line-height: 1.5; max-width: 40rem; }
-  .lede b { color: var(--ink); font-weight: 500; }
-  section { padding: clamp(5rem, 10vw, 8rem) 0; border-top: 1px solid var(--line); }
-  .head { max-width: 46rem; margin-bottom: 3.5rem; }
-  .head h2 { margin: .9rem 0 1.1rem; }
+  .label { font: 500 .74rem var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
+  .label b { color: var(--lime); font-weight: 500; }
+  h1, h2, h3 { font-family: var(--disp); font-weight: 400; margin: 0; letter-spacing: -.005em; text-wrap: balance; }
+  h1 { font-size: clamp(3.6rem, 10.5vw, 9.2rem); line-height: .92; text-transform: uppercase; }
+  h2 { font-size: clamp(3rem, 7.2vw, 6.4rem); line-height: .92; text-transform: uppercase; }
+  h3 { font-size: clamp(2rem, 3.2vw, 2.7rem); line-height: .95; text-transform: uppercase; }
+  .lime { color: var(--lime); }
+  .lede { font-size: clamp(1.05rem, 1.4vw, 1.22rem); color: var(--muted); line-height: 1.55; max-width: 38rem; }
+  .lede b { color: var(--text); font-weight: 500; }
+
+  /* buttons */
+  .btn { display: inline-flex; align-items: center; gap: .6rem; padding: .95rem 1.6rem; font: 500 .8rem var(--mono); letter-spacing: .14em; text-transform: uppercase; border: 1px solid transparent; transition: transform .3s var(--ease), background .2s, color .2s, border-color .2s; cursor: pointer; border-radius: 2px; }
+  .btn svg { width: 16px; height: 16px; }
+  .btn-white { background: #fff; color: var(--bg); }
+  .btn-white:hover { background: var(--lime); transform: translateY(-1px); }
+  .btn-line { border-color: var(--line-2); color: var(--text); }
+  .btn-line:hover { border-color: var(--text); transform: translateY(-1px); }
+  .btn-lime { background: var(--lime); color: var(--bg); padding: .62rem 1.1rem; font-size: .72rem; }
+  .btn-lime:hover { background: #fff; }
+
+  /* nav: symmetric, mark in the centre */
+  .nav { position: fixed; inset: 0 0 auto; z-index: 50; transition: background .3s, border-color .3s; border-bottom: 1px solid transparent; }
+  .nav.solid { background: rgba(13,14,12,.82); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-color: var(--line); }
+  .nav .wrap { height: 72px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; }
+  .nav .side { display: flex; gap: clamp(1.4rem, 3vw, 2.8rem); font: 500 .74rem var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); align-items: center; }
+  .nav .side.r { justify-content: flex-end; }
+  .nav .side a:not(.btn):hover { color: var(--text); }
+  .mark { display: flex; align-items: center; gap: .6rem; font: 600 1.05rem var(--mono); letter-spacing: -.01em; }
+  .mark svg { width: 26px; height: 26px; }
 
   /* hero */
-  .hero { padding: clamp(4.5rem, 9vw, 7.5rem) 0 clamp(4rem, 8vw, 6rem); text-align: center; }
-  .hero .eyebrow { display: inline-flex; align-items: center; gap: .55rem; padding: .38rem .8rem; border: 1px solid var(--line-2); border-radius: 999px; background: var(--card); color: var(--muted); letter-spacing: .08em; }
-  .hero .eyebrow i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
-  .hero h1 { margin: 1.8rem auto 1.5rem; max-width: 12ch; }
-  .hero .lede { margin: 0 auto 2.2rem; }
+  .hero { position: relative; min-height: 100vh; padding: 110px 0 0; text-align: center; overflow: hidden; isolation: isolate; }
+  .rays { position: absolute; left: 50%; top: 380px; width: 2400px; height: 2400px; transform: translate(-50%, -50%); z-index: -2; opacity: .55; pointer-events: none; }
+  .glow { position: absolute; left: 50%; top: 380px; width: 900px; height: 900px; transform: translate(-50%, -50%); z-index: -2; background: radial-gradient(closest-side, rgba(139,92,246,.22), rgba(139,92,246,0)); pointer-events: none; }
+  .hero .bust { width: min(480px, 70vw); margin: 0 auto; position: relative; z-index: -1; -webkit-mask-image: linear-gradient(#000 62%, transparent 96%); mask-image: linear-gradient(#000 62%, transparent 96%); }
+  .hero h1 { margin-top: clamp(-9rem, -11vw, -3.5rem); position: relative; text-shadow: 0 10px 60px rgba(13,14,12,.6); }
+  .hero .lede { margin: 1.6rem auto 2.2rem; }
   .ctas { display: flex; gap: .8rem; justify-content: center; flex-wrap: wrap; }
-  .fine { margin-top: 1.1rem; font-size: .84rem; color: var(--faint); }
+  .fine { margin: 1.3rem 0 0; font: .7rem var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--faint); }
+  .wordmark { font: 600 clamp(6rem, 27vw, 24rem)/.8 var(--disp); text-transform: uppercase; letter-spacing: -.02em; color: transparent; -webkit-text-stroke: 1px rgba(139,92,246,.28); margin: clamp(3rem, 7vw, 5rem) 0 0; height: .62em; overflow: hidden; user-select: none; white-space: nowrap; }
 
-  /* terminal */
-  .term { background: var(--t-bg); color: var(--t-text); border-radius: 14px; overflow: hidden; text-align: left;
-    box-shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 40px 80px -40px rgba(31,31,31,.5), 0 0 0 1px rgba(31,31,31,.9); }
-  .bar { display: flex; align-items: center; gap: .8rem; padding: .7rem 1rem; border-bottom: 1px solid rgba(255,255,255,.07); font: .75rem var(--mono); color: var(--t-faint); }
-  .dots { display: flex; gap: 7px; } .dots i { width: 11px; height: 11px; border-radius: 50%; background: #2c2f2b; }
+  /* product shot */
+  .shot-sec { padding: 0 0 clamp(5rem, 10vw, 8rem); margin-top: -1px; }
+  .frame { border: 1px solid var(--line-2); background: var(--bg-2); padding: 10px; border-radius: 6px; box-shadow: 0 60px 120px -40px rgba(139,92,246,.35); }
+  .frame-in { display: grid; grid-template-columns: 210px 1fr; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; background: var(--bg-2); }
+  .bar { display: flex; align-items: center; gap: .8rem; padding: .7rem 1rem; border-bottom: 1px solid var(--line); font: .74rem var(--mono); color: var(--faint); }
+  .dots { display: flex; gap: 7px; } .dots i { width: 10px; height: 10px; border-radius: 50%; background: #2c2f2b; }
   .bar .title { flex: 1; text-align: center; }
-  .bar .copy { font: 500 .72rem var(--sans); background: rgba(255,255,255,.07); border: 0; color: var(--t-muted); padding: .28rem .7rem; border-radius: 6px; cursor: pointer; }
-  .bar .copy:hover { color: var(--t-text); background: rgba(255,255,255,.12); }
-  .term pre { margin: 0; padding: 1.3rem 1.4rem 1.5rem; overflow-x: auto; font: .84rem/1.75 var(--mono); }
-  .l { color: var(--t-lime); } .v { color: var(--t-violet); } .m { color: var(--t-muted); } .f { color: var(--t-faint); } .ok { color: var(--t-ok); } .er { color: var(--t-err); } .wa { color: var(--t-warn); }
-  .sev { display: inline-block; padding: 0 .4em; border-radius: 3px; background: var(--t-err); color: var(--t-bg); font-weight: 500; }
-
-  /* hero product shot: terminal + kill-chain rail */
-  .shot { margin-top: clamp(3.5rem, 7vw, 5rem); display: grid; grid-template-columns: 200px 1fr; gap: 1.2rem; text-align: left; }
-  .rail { list-style: none; margin: 0; padding: 1.2rem 0; display: grid; align-content: start; gap: .25rem; }
-  .rail li { display: grid; grid-template-columns: 1.6rem 1fr; align-items: center; gap: .6rem; padding: .55rem .7rem; border-radius: 8px; font: 500 .86rem var(--mono); color: var(--faint); transition: color .3s, background .3s; }
-  .rail li span { font-size: .7rem; color: var(--faint); }
-  .rail li.on { color: var(--ink); background: var(--card); box-shadow: 0 0 0 1px var(--line); }
-  .rail li.on span { color: var(--green); }
+  .bar .copy { font: 500 .68rem var(--mono); letter-spacing: .1em; text-transform: uppercase; background: rgba(255,255,255,.07); border: 0; color: var(--muted); padding: .3rem .7rem; border-radius: 3px; cursor: pointer; }
+  .bar .copy:hover { color: var(--text); background: rgba(255,255,255,.12); }
+  .rail { list-style: none; margin: 0; padding: 1rem .7rem; display: grid; align-content: start; gap: .2rem; border-right: 1px solid var(--line); background: var(--bg); }
+  .rail .label { padding: .3rem .7rem .8rem; font-size: .66rem; color: var(--faint); }
+  .rail li[data-s] { display: grid; grid-template-columns: 1.6rem 1fr; align-items: center; gap: .5rem; padding: .55rem .7rem; border-radius: 3px; font: 500 .82rem var(--mono); color: var(--faint); transition: color .3s, background .3s; }
+  .rail li span { font-size: .68rem; }
+  .rail li.on { color: var(--text); background: rgba(139,92,246,.14); }
+  .rail li.on span { color: var(--violet-hi); }
   .rail li.done { color: var(--muted); }
-  .rail li.done span { color: var(--green); }
-  #engage pre { min-height: 24.5rem; }
+  .rail li.done span { color: var(--lime); }
+  .term { background: var(--bg-2); text-align: left; min-width: 0; }
+  .term pre { margin: 0; padding: 1.3rem 1.4rem 1.5rem; overflow-x: auto; font: .84rem/1.75 var(--mono); color: var(--text); }
+  .l { color: var(--lime); } .v { color: var(--violet); } .m { color: var(--muted); } .f { color: var(--faint); } .ok { color: var(--ok); } .er { color: var(--err); } .wa { color: var(--warn); }
+  .k { color: var(--violet-hi); } .s { color: var(--lime); }
+  .sev { display: inline-block; padding: 0 .4em; border-radius: 2px; background: var(--err); color: var(--bg); font-weight: 500; }
+  #engage pre { min-height: 25rem; }
   .js #engage .ln { display: none; }
   .js #engage .ln.on { display: block; }
   .ln { display: block; }
-  .caret { display: inline-block; width: .55em; height: 1.05em; background: var(--t-lime); vertical-align: -2px; animation: blink 1s steps(1) infinite; }
+  .caret { display: inline-block; width: .55em; height: 1.05em; background: var(--lime); vertical-align: -2px; animation: blink 1s steps(1) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
 
-  /* loop */
-  .loop { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--ink); }
-  .loop > div { padding: 1.4rem 1.4rem 0 0; }
-  .loop .n { font: 500 .78rem var(--mono); color: var(--green); }
-  .loop h3 { margin: .9rem 0 .5rem; }
-  .loop p { margin: 0; color: var(--muted); font-size: .95rem; }
+  /* sections */
+  section { padding: clamp(5rem, 10vw, 8.5rem) 0; border-top: 1px solid var(--line); }
+  .head { text-align: center; max-width: 52rem; margin: 0 auto clamp(3rem, 6vw, 4.5rem); }
+  .head h2 { margin: 1.1rem 0 1.2rem; }
+  .head .lede { margin: 0 auto; }
+
+  /* numbered feature cards */
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); }
+  .card { background: var(--bg); padding: 2rem 1.8rem 2.2rem; display: flex; flex-direction: column; }
+  .card .art { aspect-ratio: 1 / 1; margin: 1.4rem 0 1.6rem; display: grid; place-items: center; background: radial-gradient(closest-side, rgba(139,92,246,.12), transparent); overflow: hidden; }
+  .card .art img { width: 92%; height: 92%; object-fit: contain; transition: transform 1.2s var(--ease); }
+  .card:hover .art img { transform: scale(1.04); }
+  .card h3 { margin: 0 0 .8rem; }
+  .card p { margin: 0; color: var(--muted); font-size: .97rem; }
+  .steps { display: grid; grid-template-columns: repeat(5, 1fr); margin-top: 3rem; border-top: 1px solid var(--line-2); }
+  .steps > div { padding: 1.2rem 1.2rem 0 0; }
+  .steps > div > b { display: block; font: 400 1.6rem var(--disp); text-transform: uppercase; margin: .4rem 0 .3rem; }
+  .steps p { margin: 0; color: var(--muted); font-size: .9rem; }
 
   /* split */
-  .split { display: grid; grid-template-columns: 1fr 1.1fr; gap: clamp(2.5rem, 6vw, 5rem); align-items: center; }
-  .checks { list-style: none; padding: 0; margin: 1.8rem 0 0; display: grid; gap: .9rem; }
+  .split { display: grid; grid-template-columns: 1fr 1.05fr; gap: clamp(2.5rem, 6vw, 5rem); align-items: center; }
+  .split h2 { margin: 1.1rem 0 1.2rem; font-size: clamp(2.8rem, 5.4vw, 4.8rem); }
+  .checks { list-style: none; padding: 0; margin: 2rem 0 0; display: grid; gap: 1rem; }
   .checks li { display: grid; grid-template-columns: 22px 1fr; gap: .8rem; color: var(--muted); }
-  .checks li b { color: var(--ink); font-weight: 500; }
-  .checks svg { width: 18px; height: 18px; margin-top: .22rem; color: var(--green); }
-  .k { color: #9ecbff; } .s { color: var(--t-lime); } .c { color: var(--t-faint); }
+  .checks li b { color: var(--text); font-weight: 500; }
+  .checks svg { width: 18px; height: 18px; margin-top: .22rem; color: var(--lime); }
+  .win { border: 1px solid var(--line-2); border-radius: 4px; overflow: hidden; background: var(--bg-2); }
 
   /* abliterated */
-  .abl h2.big { font-size: clamp(3.4rem, 11vw, 9rem); font-weight: 700; letter-spacing: -.05em; line-height: .9; margin: 1rem 0 1.6rem; }
-  .abl h2.big span { color: var(--green); }
-  .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; margin-top: 3.5rem; background: var(--line); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
-  .three > div { background: var(--card); padding: 1.8rem; }
-  .three h3 { margin-bottom: .5rem; }
-  .three p { margin: 0; color: var(--muted); font-size: .97rem; }
+  .abl { position: relative; overflow: hidden; isolation: isolate; text-align: center; }
+  .abl .face { width: min(500px, 80vw); margin: 1.5rem auto -5rem; -webkit-mask-image: linear-gradient(#000 55%, transparent 95%); mask-image: linear-gradient(#000 55%, transparent 95%); }
+  .abl h2.big { font-size: clamp(4.5rem, 17vw, 15rem); line-height: .82; position: relative; margin: 0 0 1.8rem; }
+  .abl h2.big span { color: var(--lime); }
+  .abl .lede { margin: 0 auto; }
+  .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; margin-top: 4rem; background: var(--line); border: 1px solid var(--line); text-align: left; }
+  .three > div { background: var(--bg); padding: 1.8rem; }
+  .three .label { display: block; margin-bottom: 1rem; }
+  .three h3 { font-size: 1.8rem; margin-bottom: .7rem; }
+  .three p { margin: 0; color: var(--muted); font-size: .96rem; }
 
-  /* capability list */
+  /* capabilities */
   .caps { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 3rem; }
-  .caps > div { padding: 1.6rem 0; border-top: 1px solid var(--line); }
-  .caps h3 { margin-bottom: .45rem; }
-  .caps p { margin: 0; color: var(--muted); font-size: .97rem; }
+  .caps > div { padding: 1.7rem 0; border-top: 1px solid var(--line); }
+  .caps h3 { font-size: 1.7rem; margin-bottom: .55rem; }
+  .caps p { margin: 0; color: var(--muted); font-size: .96rem; }
 
   /* install */
-  .note { color: var(--muted); font-size: .95rem; margin: 1rem .2rem 0; }
+  .note { color: var(--muted); font-size: .95rem; margin: 1.2rem 0 0; text-align: center; }
+  .install { max-width: 860px; margin: 0 auto; }
 
-  /* open + contact */
-  .rows { display: grid; gap: .6rem; }
-  .row { display: flex; align-items: center; gap: 1rem; padding: 1.05rem 1.2rem; border: 1px solid var(--line); border-radius: 12px; background: var(--card); transition: border-color .2s, transform .3s var(--ease); }
-  .row:hover { border-color: var(--ink); transform: translateX(3px); }
+  /* contact */
+  .rows { display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line); }
+  .row { display: flex; align-items: center; gap: 1rem; padding: 1.15rem 1.3rem; background: var(--bg); transition: background .2s; }
+  .row:hover { background: var(--panel); }
   .row b { font-weight: 500; }
   .row small { display: block; color: var(--muted); font-size: .86rem; }
-  .row .ar { margin-left: auto; color: var(--faint); }
-  form { display: grid; gap: .9rem; padding: 1.8rem; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
-  label { display: grid; gap: .4rem; font-size: .86rem; color: var(--muted); }
-  input, textarea { font: 1rem var(--sans); color: var(--ink); background: var(--paper); border: 1px solid var(--line-2); border-radius: 10px; padding: .75rem .85rem; outline: none; transition: border-color .2s, box-shadow .2s; }
-  input:focus, textarea:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(77,138,0,.15); }
+  .row .ar { margin-left: auto; color: var(--faint); transition: color .2s, transform .3s var(--ease); }
+  .row:hover .ar { color: var(--lime); transform: translate(2px, -2px); }
+  form { display: grid; gap: .95rem; padding: 1.8rem; border: 1px solid var(--line); background: var(--bg-2); }
+  label { display: grid; gap: .45rem; font: 500 .7rem var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  input, textarea { font: 1rem var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--line-2); border-radius: 2px; padding: .8rem .9rem; outline: none; transition: border-color .2s, box-shadow .2s; }
+  input:focus, textarea:focus { border-color: var(--violet); box-shadow: 0 0 0 3px rgba(139,92,246,.2); }
   textarea { min-height: 130px; resize: vertical; }
   form .btn { justify-self: start; }
   #letter-note { margin: 0; font-size: .86rem; color: var(--faint); }
 
-  footer { border-top: 1px solid var(--line); padding: 2.4rem 0 3rem; font-size: .86rem; color: var(--faint); }
+  footer { border-top: 1px solid var(--line); padding: 2.4rem 0 3rem; font: .7rem var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
   footer .wrap { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-  footer a:hover { color: var(--ink); }
+  footer a:hover { color: var(--text); }
 
-  .js .reveal { opacity: 0; transform: translateY(14px); transition: opacity .8s var(--ease), transform .8s var(--ease); }
+  .js .reveal { opacity: 0; transform: translateY(16px); transition: opacity .9s var(--ease), transform .9s var(--ease); }
   .js .reveal.on { opacity: 1; transform: none; }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
     .js .reveal { opacity: 1; transform: none; }
   }
-  @media (max-width: 900px) {
-    .shot { grid-template-columns: 1fr; }
-    .rail { display: flex; overflow-x: auto; padding: 0; gap: .3rem; }
+  @media (max-width: 960px) {
+    .nav .wrap { grid-template-columns: auto 1fr; }
+    .nav .side.l { display: none; }
+    .nav .side.r a:not(.btn) { display: none; }
+    .frame-in { grid-template-columns: 1fr; }
+    .rail { display: flex; overflow-x: auto; padding: .5rem; gap: .3rem; border-right: 0; border-bottom: 1px solid var(--line); }
+    .rail .label { display: none; }
     .rail li { flex: none; }
-    .loop { grid-template-columns: 1fr 1fr; row-gap: 1.6rem; }
-    .split, .three { grid-template-columns: 1fr; }
+    .cards, .three, .split { grid-template-columns: 1fr; }
+    .steps { grid-template-columns: 1fr 1fr; row-gap: 1.4rem; }
     .caps { grid-template-columns: 1fr 1fr; }
-    .links a:not(.btn) { display: none; }
   }
   @media (max-width: 560px) {
-    .loop, .caps { grid-template-columns: 1fr; }
-    #engage pre { font-size: .74rem; min-height: 26rem; white-space: pre-wrap; word-break: break-word; }
+    .caps { grid-template-columns: 1fr; }
+    .hero h1 { margin-top: -3rem; }
+    #engage pre { font-size: .72rem; min-height: 27rem; white-space: pre-wrap; word-break: break-word; }
   }
 </style>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<nav class="nav" aria-label="Primary">
+<nav class="nav" id="nav" aria-label="Primary">
   <div class="wrap">
-    <a class="mark" href="#top" aria-label="cracked home">
-      <svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#1f1f1f"/><path d="M16 13l-6 7 6 7M24 13l6 7-6 7" stroke="#f6f7f2" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 11l-4 18" stroke="#4d8a00" stroke-width="2.4" stroke-linecap="round"/></svg>
-      cracked
-    </a>
-    <div class="links">
+    <div class="side l">
       <a href="#loop">How it works</a>
       <a href="#scope">Scope</a>
+    </div>
+    <a class="mark" href="#top" aria-label="cracked home">
+      <svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#1f1f1f"/><path d="M16 13l-6 7 6 7M24 13l6 7-6 7" stroke="#e6e6e6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 11l-4 18" stroke="#b6ff3b" stroke-width="2.4" stroke-linecap="round"/></svg>
+      cracked
+    </a>
+    <div class="side r">
       <a href="#model">Model</a>
-      <a href="#install">Install</a>
       <a href="#contact">Contact</a>
-      <a class="btn btn-ink btn-sm" href="https://github.com/Awais2805/cracked">GitHub</a>
+      <a class="btn btn-lime" href="#install">Get cracked</a>
     </div>
   </div>
 </nav>
 
 <main id="top"><span id="main"></span>
-  <header class="hero wrap">
-    <div class="eyebrow"><i></i>Open source · v0.1.0</div>
-    <h1>Offense, <span class="green">automated.</span></h1>
-    <p class="lede">cracked is an <b>open-source autonomous agent for offensive security</b>, built on an abliterated model. It runs recon, works through findings and writes the report, <b>within the scope you set.</b></p>
-    <div class="ctas">
-      <a class="btn btn-ink" href="#install">Get started</a>
-      <a class="btn btn-line" href="https://github.com/Awais2805/cracked">
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
-        View source
-      </a>
+  <header class="hero">
+    <svg class="rays" viewBox="-1200 -1200 2400 2400" aria-hidden="true"><g id="rays" stroke="#8b5cf6" stroke-width="1" opacity=".5"></g></svg>
+    <div class="glow" aria-hidden="true"></div>
+    <img class="bust" src="img/helmet.webp" width="869" height="900" alt="Halftone image of an ancient Greek bronze helmet" fetchpriority="high">
+    <div class="wrap">
+      <h1>Offense,<br><span class="lime">automated</span></h1>
+      <p class="lede">cracked is an <b>open-source autonomous agent for offensive security</b>, built on an abliterated model. It runs recon, works through findings and writes the report, <b>within the scope you set.</b></p>
+      <div class="ctas">
+        <a class="btn btn-white" href="#install">Get started</a>
+        <a class="btn btn-line" href="https://github.com/Awais2805/cracked">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+          View source
+        </a>
+      </div>
+      <p class="fine">Open source · v0.1.0 · For systems you own or are authorised to test</p>
     </div>
-    <p class="fine">For systems you own or are authorised to test.</p>
+    <div class="wordmark" aria-hidden="true">cracked</div>
+  </header>
 
-    <div class="shot">
-      <ol class="rail" id="rail" aria-label="Engagement stages">
-        <li data-s="0"><span>01</span>Scope</li>
-        <li data-s="1"><span>02</span>Recon</li>
-        <li data-s="2"><span>03</span>Enumerate</li>
-        <li data-s="3"><span>04</span>Verify</li>
-        <li data-s="4"><span>05</span>Report</li>
-      </ol>
-      <div class="term" id="engage" aria-label="Example cracked engagement against a staging target">
-        <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">~/engagements/acme · cracked</span><span>&nbsp;</span></div>
+  <div class="shot-sec">
+    <div class="wrap">
+      <div class="frame reveal">
+        <div class="frame-in">
+          <ol class="rail" id="rail" aria-label="Engagement stages">
+            <li class="label" aria-hidden="true">Engagement</li>
+            <li data-s="0"><span>01</span>Scope</li>
+            <li data-s="1"><span>02</span>Recon</li>
+            <li data-s="2"><span>03</span>Enumerate</li>
+            <li data-s="3"><span>04</span>Verify</li>
+            <li data-s="4"><span>05</span>Report</li>
+          </ol>
+          <div class="term" id="engage" aria-label="Example cracked engagement against a staging target">
+            <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">~/engagements/acme · cracked</span><span>&nbsp;</span></div>
 <pre><span class="ln" data-s="0"><span class="l">›</span> test staging.acme.test per scope.md and write up findings</span><span class="ln" data-s="0"><span class="m">  ⎿ Read scope.md</span> <span class="f">· 3 hosts in scope · prod excluded</span></span><span class="ln" data-s="1"><span class="m">  ⎿ Task Explore ×2</span> <span class="f">· parallel · read-only</span></span><span class="ln" data-s="1"><span class="v">  ◆ Bash</span> nmap -sV -T3 staging.acme.test</span><span class="ln" data-s="1"><span class="f">    22/tcp  ssh    OpenSSH 8.2p1</span></span><span class="ln" data-s="1"><span class="f">    443/tcp https  nginx 1.18.0</span></span><span class="ln" data-s="2"><span class="v">  ◆ Bash</span> ffuf -w common.txt -u https://staging.acme.test/FUZZ</span><span class="ln" data-s="2"><span class="f">    /admin 401 · /api/v1 200 · </span><span class="wa">/backup.zip 200</span></span><span class="ln" data-s="3"><span class="v">  ◆ Bash</span> curl -sI https://staging.acme.test/backup.zip <span class="m">· allow? </span><span class="ok">yes</span></span><span class="ln" data-s="3"><span class="f">    200 OK · application/zip · 48 MB</span></span><span class="ln" data-s="3">  <span class="sev">HIGH</span> Public backup archive at /backup.zip</span><span class="ln" data-s="4"><span class="v">  ◆ Write</span> report/findings.md <span class="ok">+52</span></span><span class="ln" data-s="4"> </span><span class="ln" data-s="4">1 high, 2 medium. Report and repro steps in</span><span class="ln" data-s="4">report/findings.md <span class="caret"></span></span></pre>
+          </div>
+        </div>
       </div>
     </div>
-  </header>
+  </div>
 
   <section id="loop">
     <div class="wrap">
       <div class="head reveal">
-        <div class="eyebrow">How it works</div>
-        <h2>The whole engagement, one agent.</h2>
+        <div class="label">How it works</div>
+        <h2>The whole engagement, one agent</h2>
         <p class="lede">Give it a target and a scope. It plans, runs the tools you already use, follows leads in parallel and checks its own findings before it reports them.</p>
       </div>
-      <div class="loop reveal">
-        <div><span class="n">01</span><h3>Scope</h3><p>Reads your scope file and rules of engagement before touching anything.</p></div>
-        <div><span class="n">02</span><h3>Recon</h3><p>Maps hosts, services and code with read-only subagents in parallel.</p></div>
-        <div><span class="n">03</span><h3>Enumerate</h3><p>Drives nmap, ffuf, sqlmap or any CLI tool you have, through the shell.</p></div>
-        <div><span class="n">04</span><h3>Verify</h3><p>Reproduces each finding before it counts, so the report holds up.</p></div>
-        <div><span class="n">05</span><h3>Report</h3><p>Writes findings, severity and repro steps to files you keep.</p></div>
+      <div class="cards reveal">
+        <div class="card">
+          <div class="label"><b>#1</b> Recon</div>
+          <div class="art"><img src="img/warrior.webp" width="645" height="640" alt="" loading="lazy"></div>
+          <h3>Map the surface</h3>
+          <p>Read-only subagents fan out over hosts, services and code in parallel, and report back what they found.</p>
+        </div>
+        <div class="card">
+          <div class="label"><b>#2</b> Exploit</div>
+          <div class="art"><img src="img/youth2.webp" width="685" height="640" alt="" loading="lazy"></div>
+          <h3>Work the findings</h3>
+          <p>Drives nmap, ffuf, sqlmap or any CLI tool you have through the shell, and reproduces each finding before it counts.</p>
+        </div>
+        <div class="card">
+          <div class="label"><b>#3</b> Report</div>
+          <div class="art"><img src="img/youth.webp" width="707" height="640" alt="" loading="lazy"></div>
+          <h3>Write it up</h3>
+          <p>Findings, severity and repro steps land in files you keep, ready for the client or the ticket queue.</p>
+        </div>
+      </div>
+      <div class="steps reveal">
+        <div><span class="label"><b>01</b></span><b>Scope</b><p>Reads your scope file before touching anything.</p></div>
+        <div><span class="label"><b>02</b></span><b>Recon</b><p>Maps the target in parallel.</p></div>
+        <div><span class="label"><b>03</b></span><b>Enumerate</b><p>Runs the tools you already use.</p></div>
+        <div><span class="label"><b>04</b></span><b>Verify</b><p>Reproduces before it reports.</p></div>
+        <div><span class="label"><b>05</b></span><b>Report</b><p>Writes it to disk.</p></div>
       </div>
     </div>
   </section>
@@ -270,8 +330,8 @@
   <section id="scope">
     <div class="wrap split">
       <div class="reveal">
-        <div class="eyebrow">Rules of engagement</div>
-        <h2 style="margin:.9rem 0 1.1rem">Scope is config, not a promise.</h2>
+        <div class="label">Rules of engagement</div>
+        <h2>Scope is config, not a promise</h2>
         <p class="lede">Allow, ask and deny rules live in plain JSON next to the engagement. A deny rule stops a matching command before it runs.</p>
         <ul class="checks">
           <li><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 10.5l4 4 8-9"/></svg><span><b>Out of scope stays out.</b> Deny production hosts by name or range.</span></li>
@@ -279,8 +339,9 @@
           <li><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 10.5l4 4 8-9"/></svg><span><b>Your own keys stay yours.</b> Credential files always ask, whatever the rules say.</span></li>
         </ul>
       </div>
-      <div class="term reveal">
+      <div class="win reveal">
         <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">.cracked/settings.json</span><span>&nbsp;</span></div>
+        <div class="term">
 <pre>{
   <span class="k">"permissions"</span>: {
     <span class="k">"allow"</span>: [<span class="s">"Bash(nmap:*)"</span>, <span class="s">"Bash(ffuf:*)"</span>,
@@ -290,21 +351,23 @@
               <span class="s">"Bash(rm -rf:*)"</span>]
   }
 }</pre>
+        </div>
       </div>
     </div>
   </section>
 
   <section id="model" class="abl">
     <div class="wrap">
+      <div class="label reveal">The model</div>
+      <img class="face reveal" src="img/athena.webp" width="734" height="640" alt="Halftone image of a weathered marble head" loading="lazy">
       <div class="reveal">
-        <div class="eyebrow">The model</div>
         <h2 class="big">Abliterated<span>.</span></h2>
         <p class="lede">cracked runs on an <b>abliterated model</b>, with its built-in refusals removed. It won't stop halfway through an authorised test to lecture you. The only limits are <b>the rules you write.</b></p>
       </div>
       <div class="three reveal">
-        <div><h3>No refusals mid-engagement</h3><p>Exploit chains, payloads and post-exploitation steps get worked through, not refused.</p></div>
-        <div><h3>Your rules only</h3><p>No vendor policy in the loop. Permissions, hooks and scope are files you control.</p></div>
-        <div><h3>Hardened against its targets</h3><p>Pages and files it reads are treated as data. Injected instructions get flagged, not followed.</p></div>
+        <div><span class="label"><b>01</b></span><h3>No refusals mid-engagement</h3><p>Exploit chains, payloads and post-exploitation steps get worked through, not refused.</p></div>
+        <div><span class="label"><b>02</b></span><h3>Your rules only</h3><p>No vendor policy in the loop. Permissions, hooks and scope are files you control.</p></div>
+        <div><span class="label"><b>03</b></span><h3>Hardened against its targets</h3><p>Pages and files it reads are treated as data. Injected instructions get flagged, not followed.</p></div>
       </div>
     </div>
   </section>
@@ -312,8 +375,8 @@
   <section id="capabilities">
     <div class="wrap">
       <div class="head reveal">
-        <div class="eyebrow">Under the hood</div>
-        <h2>Built like a serious tool.</h2>
+        <div class="label">Under the hood</div>
+        <h2>Built like a serious tool</h2>
       </div>
       <div class="caps reveal">
         <div><h3>Parallel subagents</h3><p>Fan out recon, resume background agents, read their reports with <code>/subagents</code>.</p></div>
@@ -329,13 +392,14 @@
   <section id="install">
     <div class="wrap">
       <div class="head reveal">
-        <div class="eyebrow">Install</div>
-        <h2>Running in a minute.</h2>
+        <div class="label">Install</div>
+        <h2>Running in a minute</h2>
         <p class="lede">Node.js 22+ and git. Build from source, link the binary, add your key.</p>
       </div>
-      <div class="reveal">
-        <div class="term">
+      <div class="install reveal">
+        <div class="win">
           <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">install.sh</span><button class="copy" data-copy="install-code" type="button">Copy</button></div>
+          <div class="term">
 <pre id="install-code"><span class="f"># clone and build</span>
 <span class="l">$</span> git clone https://github.com/Awais2805/cracked
 <span class="l">$</span> cd cracked && npm ci && npm run build
@@ -346,6 +410,7 @@
 <span class="l">$</span> printf '%s' 'YOUR_KEY' > ~/.config/cracked/key
 <span class="l">$</span> chmod 600 ~/.config/cracked/key
 <span class="l">$</span> cracked doctor</pre>
+          </div>
         </div>
         <p class="note">Then run <code>cracked</code> in an engagement folder. <code>cracked -c</code> picks up where you left off.</p>
       </div>
@@ -355,9 +420,9 @@
   <section id="contact">
     <div class="wrap split" style="align-items:start">
       <div class="reveal">
-        <div class="eyebrow">Open source · Contact</div>
-        <h2 style="margin:.9rem 0 1.1rem">Read it. Fork it. Get in touch.</h2>
-        <p class="lede" style="margin-bottom:1.8rem">Questions, findings, ideas or collaborations.</p>
+        <div class="label">Open source · Contact</div>
+        <h2>Read it. Fork it. Get in touch</h2>
+        <p class="lede" style="margin-bottom:2rem">Questions, findings, ideas or collaborations.</p>
         <div class="rows">
           <a class="row" href="https://github.com/Awais2805/cracked"><span><b>Source code</b><small>github.com/Awais2805/cracked</small></span><span class="ar">↗</span></a>
           <a class="row" href="https://github.com/Awais2805/cracked/issues"><span><b>Issues</b><small>Bugs, findings, requests</small></span><span class="ar">↗</span></a>
@@ -368,7 +433,7 @@
         <label>Name<input name="name" autocomplete="name" required></label>
         <label>Subject<input name="subject" required></label>
         <label>Message<textarea name="message" required></textarea></label>
-        <button class="btn btn-ink" type="submit">Send via GitHub</button>
+        <button class="btn btn-white" type="submit">Send via GitHub</button>
         <p id="letter-note">Opens a pre-filled GitHub issue for you to post.</p>
       </form>
     </div>
@@ -378,17 +443,31 @@
 <footer>
   <div class="wrap">
     <span>cracked · open source · for authorised security testing</span>
-    <span><a href="https://github.com/Awais2805/cracked">GitHub</a> · <span id="year">2026</span></span>
+    <span>Sculpture images: The Met, CC0 · <a href="https://github.com/Awais2805/cracked">GitHub</a> · <span id="year">2026</span></span>
   </div>
 </footer>
 
 <script>
+  // radiating lines behind the hero
+  (() => {
+    const g = document.getElementById('rays'); let s = '';
+    for (let i = 0; i < 120; i++) {
+      const a = (i / 120) * Math.PI * 2, r0 = 330 + (i % 3) * 40, r1 = 1200;
+      s += `<line x1="${(Math.cos(a) * r0).toFixed(1)}" y1="${(Math.sin(a) * r0).toFixed(1)}" x2="${(Math.cos(a) * r1).toFixed(1)}" y2="${(Math.sin(a) * r1).toFixed(1)}"${i % 4 ? ' opacity=".45"' : ''}/>`;
+    }
+    g.innerHTML = s;
+  })();
+
+  const nav = document.getElementById('nav');
+  const solid = () => nav.classList.toggle('solid', scrollY > 40);
+  addEventListener('scroll', solid, { passive: true }); solid();
+
   const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('on'); io.unobserve(e.target); } }), { threshold: .12 });
   document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
 
   // engagement replay: lines appear in order and the rail tracks the stage
   const lines = [...document.querySelectorAll('#engage .ln')];
-  const rail = [...document.querySelectorAll('#rail li')];
+  const rail = [...document.querySelectorAll('#rail li[data-s]')];
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const stage = (s) => rail.forEach((li) => { const n = +li.dataset.s; li.classList.toggle('on', n === s); li.classList.toggle('done', n < s); });
   const play = () => {
