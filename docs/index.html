@@ -2,11 +2,11 @@
 <html lang="en" class="no-js">
 <head>
 <meta charset="utf-8">
-<script>document.documentElement.classList.replace('no-js','js');try{var t=localStorage.getItem('cracked-theme');if(t&&t!=='clay')document.documentElement.dataset.theme=t}catch(e){}</script>
+<script>document.documentElement.classList.replace('no-js','js')</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cracked: the open frontier agent</title>
 <meta name="description" content="cracked is an open-source autonomous agent on an abliterated model, for the command line. You set the only rules. It maps systems, reads and edits code, runs commands and sends out subagents, under rules you set.">
-<meta name="theme-color" content="#f4f0e8">
+<meta name="theme-color" content="#f6f7f2">
 <meta property="og:title" content="cracked: the open frontier agent">
 <meta property="og:description" content="An open-source autonomous agent on an abliterated model. You set the only rules.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -23,15 +23,15 @@
 <meta name="twitter:title" content="cracked: the open frontier agent">
 <meta name="twitter:description" content="An open-source autonomous agent on an abliterated model. You set the only rules.">
 <meta name="twitter:image" content="https://awais2805.github.io/cracked/og.png">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   :root {
-    /* palette: Clay (default), warm paper with saddle orange */
-    --bg: #f4f0e8; --bg-2: #ffffff; --text: #141210; --muted: #625d55; --dim: #9a948a;
-    --flame: #ee5a16; --on-flame: #ffffff; --gold: #8c6a2a; --ok: #2f9e5b;
+    /* palette: the cracked TUI's light theme (src/ui/theme.ts) */
+    --bg: #f6f7f2; --bg-2: #ffffff; --text: #1f1f1f; --muted: #5f5f5f; --dim: #8a8a8a;
+    --flame: #4d8a00; --on-flame: #ffffff; --gold: #6d28d9; --ok: #15803d;
     --line: color-mix(in srgb, var(--text) 9%, transparent);
     --line-2: color-mix(in srgb, var(--text) 18%, transparent);
     --ease: cubic-bezier(.22, 1, .36, 1);
@@ -39,14 +39,6 @@
     --sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
     --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   }
-  /* Cobalt: cool bone with an electric-blue signal */
-  :root[data-theme="cobalt"] { --bg: #f1f1ed; --bg-2: #ffffff; --text: #0c0d12; --muted: #575b67; --dim: #9a9ca5; --flame: #2a4bff; --on-flame: #ffffff; --gold: #3d4a8f; --ok: #1f9d6a; }
-  /* Sage: lab-bench green on pale stone */
-  :root[data-theme="sage"] { --bg: #edefe7; --bg-2: #fbfcf8; --text: #121610; --muted: #586153; --dim: #959c8f; --flame: #1f6b45; --on-flame: #ffffff; --gold: #8f7130; --ok: #2f9e5b; }
-  /* Violet: ultraviolet on lilac paper */
-  :root[data-theme="violet"] { --bg: #f2f0f7; --bg-2: #ffffff; --text: #13101c; --muted: #5d586c; --dim: #9c97aa; --flame: #6a3cff; --on-flame: #ffffff; --gold: #4b3a8c; --ok: #2f9e5b; }
-  /* Night: off-black with an acid signal */
-  :root[data-theme="night"] { --bg: #0d0d0c; --bg-2: #161614; --text: #ecebe3; --muted: #9b998f; --dim: #625f58; --flame: #d4ff3a; --on-flame: #0d0d0c; --gold: #c8c2a2; --ok: #7fd49a; color-scheme: dark; }
   html { transition: background-color .5s var(--ease); }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; background: var(--bg); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
@@ -67,11 +59,6 @@
   .links-top { display: flex; align-items: center; gap: 2.2rem; font-size: .84rem; color: var(--muted); }
   .links-top a { transition: color .25s; }
   .links-top a:hover { color: var(--text); }
-  .swatches { display: flex; gap: 6px; padding: 5px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg-2); }
-  .swatches button { width: 16px; height: 16px; padding: 0; border-radius: 50%; cursor: pointer; border: 0;
-    background: linear-gradient(135deg, var(--sb) 0 50%, var(--sw) 50% 100%); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 22%, transparent); transition: transform .3s var(--ease), box-shadow .3s; }
-  .swatches button:hover { transform: scale(1.18); }
-  .swatches button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--bg-2), 0 0 0 3.5px var(--text); }
   .pill { padding: .42rem .95rem; border-radius: 999px; background: var(--text); color: var(--bg) !important; font-weight: 500; transition: transform .3s var(--ease), background .3s; }
   .pill:hover { background: var(--flame); color: var(--on-flame) !important; transform: scale(1.04); }
 
@@ -151,7 +138,7 @@
   .bento { display: grid; grid-template-columns: repeat(6, 1fr); gap: 1rem; margin-top: 4rem; }
   .tile { grid-column: span 2; position: relative; overflow: hidden; border-radius: 26px; padding: 2.2rem; min-height: 290px; display: flex; flex-direction: column;
     background: var(--bg-2); border: 1px solid var(--line); transition: transform .6s var(--ease), border-color .4s; }
-  .tile:hover { transform: translateY(-4px); box-shadow: 0 30px 60px -30px rgba(20,18,15,.25); }
+  .tile:hover { transform: translateY(-4px); box-shadow: 0 30px 60px -30px rgba(31,31,31,.25); }
   .tile.wide { grid-column: span 3; }
   .tile.hero-tile { grid-column: span 4; background: var(--text); color: var(--bg); border-color: var(--text); }
   .tile.hero-tile p { color: color-mix(in srgb, var(--bg) 72%, var(--text)); } .tile.hero-tile .k { color: color-mix(in srgb, var(--bg) 50%, var(--text)); }
@@ -163,14 +150,14 @@
 
   /* terminal */
   .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 1.4rem; margin-top: 4rem; align-items: stretch; }
-  .term { --line: rgba(255,255,255,.08); --line-2: rgba(255,255,255,.12); --dim: #6f6a61; --muted: #a8a194; --text: #f2ead8; --gold: #d4ad62; --ok: #7fd49a; --flame: #ff6a2b;
-    border-radius: 18px; overflow: hidden; background: #050506; border: 1px solid var(--line-2);
-    box-shadow: 0 50px 90px -40px rgba(20,18,15,.45), inset 0 1px 0 rgba(255,255,255,.05); }
+  .term { --line: rgba(255,255,255,.08); --line-2: #4a4a4a; --dim: #5e5e5e; --muted: #9a9a9a; --text: #e6e6e6; --gold: #b6ff3b; --ok: #4ade80; --flame: #8b5cf6;
+    border-radius: 18px; overflow: hidden; background: #121411; border: 1px solid var(--line-2);
+    box-shadow: 0 50px 90px -40px rgba(31,31,31,.45), inset 0 1px 0 rgba(255,255,255,.05); }
   .term .head { display: flex; align-items: center; gap: .9rem; padding: .85rem 1.1rem; border-bottom: 1px solid var(--line); font: .76rem var(--mono); color: var(--dim); }
   .lights { display: flex; gap: 7px; } .lights i { width: 11px; height: 11px; border-radius: 50%; background: #2a2a2e; }
   .lights i:nth-child(1) { background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
   .term .head .t { flex: 1; text-align: center; margin-right: 50px; }
-  .term pre { margin: 0; padding: 1.5rem 1.6rem 1.7rem; overflow-x: auto; font: .86rem/1.85 var(--mono); color: #d9d1bf; }
+  .term pre { margin: 0; padding: 1.5rem 1.6rem 1.7rem; overflow-x: auto; font: .86rem/1.85 var(--mono); color: #e6e6e6; }
   .c { color: var(--dim); } .p { color: var(--gold); } .o { color: var(--flame); } .g { color: var(--ok); }
   .copy { font: 500 .72rem var(--sans); background: rgba(255,255,255,.06); border: 0; color: var(--muted); padding: .32rem .75rem; border-radius: 999px; cursor: pointer; transition: background .2s, color .2s; }
   .copy:hover { background: rgba(255,255,255,.12); color: var(--text); }
@@ -181,9 +168,6 @@
   .caret { display: inline-block; width: .55em; height: 1.05em; background: var(--gold); vertical-align: -2px; animation: blink 1s steps(1) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
 
-  :root[data-theme="night"] .term { border-color: rgba(255,255,255,.14); }
-  :root[data-theme="night"] .tile.hero-tile { background: var(--bg-2); color: var(--text); border-color: var(--line-2); }
-  :root[data-theme="night"] .tile.hero-tile p { color: var(--muted); } :root[data-theme="night"] .tile.hero-tile .k { color: var(--dim); }
   /* contact */
   .contact { display: grid; grid-template-columns: .9fr 1.1fr; gap: clamp(3rem, 6vw, 6rem); align-items: start; }
   form { display: grid; gap: 1rem; padding: 2.2rem; border-radius: 26px; border: 1px solid var(--line); background: var(--bg-2); }
@@ -244,13 +228,6 @@
       <a href="#capabilities">Capabilities</a>
       <a href="#access">Install</a>
       <a href="#contact">Contact</a>
-      <div class="swatches" role="radiogroup" aria-label="Palette">
-        <button type="button" role="radio" data-t="clay" style="--sw:#ee5a16;--sb:#f4f0e8" aria-label="Clay palette"></button>
-        <button type="button" role="radio" data-t="cobalt" style="--sw:#2a4bff;--sb:#f1f1ed" aria-label="Cobalt palette"></button>
-        <button type="button" role="radio" data-t="sage" style="--sw:#1f6b45;--sb:#edefe7" aria-label="Sage palette"></button>
-        <button type="button" role="radio" data-t="violet" style="--sw:#6a3cff;--sb:#f2f0f7" aria-label="Violet palette"></button>
-        <button type="button" role="radio" data-t="night" style="--sw:#d4ff3a;--sb:#0d0d0c" aria-label="Night palette"></button>
-      </div>
       <a class="pill" href="https://github.com/Awais2805/cracked">GitHub</a>
     </div>
   </div>
@@ -507,18 +484,6 @@
   });
 
   document.getElementById('year').textContent = new Date().getFullYear();
-
-  // palette switcher (remembered per browser)
-  const metaTheme = document.querySelector('meta[name="theme-color"]');
-  const sw = document.querySelectorAll('.swatches button');
-  const setTheme = (t, save) => {
-    if (t === 'clay') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
-    sw.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.t === t)));
-    metaTheme.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
-    if (save) try { localStorage.setItem('cracked-theme', t); } catch {}
-  };
-  sw.forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.t, true)));
-  setTheme(document.documentElement.dataset.theme || 'clay', false);
 </script>
 </body>
 </html>
