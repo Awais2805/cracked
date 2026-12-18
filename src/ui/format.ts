@@ -22,6 +22,7 @@ export function formatCost(usd: number): string {
 }
 
 export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms)) return '0ms';
   if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
   if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
   const s = Math.floor(ms / 1000);
@@ -61,11 +62,16 @@ export function firstLine(s: string): string {
 
 const SGR = /\x1b\[[0-9;]*m/y;
 
-/** Cut to `max` visible characters with a trailing "…"; colour codes do not count and are kept. */
+/**
+ * Cut to `max` visible characters with a trailing "…"; colour codes do not
+ * count and are kept. Counts by code point and never splits a surrogate pair,
+ * so emoji/astral characters are kept whole instead of leaving a broken glyph.
+ */
 export function truncateEnd(s: string, max: number): string {
   if (!s.includes('\x1b')) {
-    if (s.length <= max) return s;
-    return s.slice(0, Math.max(0, max - 1)) + '…';
+    const cps = Array.from(s);
+    if (cps.length <= max) return s;
+    return cps.slice(0, Math.max(0, max - 1)).join('') + '…';
   }
   let visible = 0;
   for (let i = 0; i < s.length; ) {
@@ -76,7 +82,7 @@ export function truncateEnd(s: string, max: number): string {
       continue;
     }
     visible++;
-    i++;
+    i += s.codePointAt(i)! > 0xffff ? 2 : 1;
   }
   if (visible <= max) return s;
   let out = '';
@@ -89,9 +95,10 @@ export function truncateEnd(s: string, max: number): string {
       i += m[0].length;
       continue;
     }
-    out += s[i];
+    const ch = String.fromCodePoint(s.codePointAt(i)!);
+    out += ch;
     kept++;
-    i++;
+    i += ch.length;
   }
   return out + '\x1b[0m…';
 }
