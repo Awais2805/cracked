@@ -347,8 +347,13 @@ export function commandPrefix(segmentText: string): string {
 /** Suggested "always allow" rule for a command: based on its first non-read-only subcommand. */
 export function suggestBashRule(command: string): string | undefined {
   const parsed = parseCommand(command);
-  const target = parsed.segments.find((s) => !isReadOnlySegment(s)) ?? parsed.segments[0];
+  const unsafe = parsed.segments.find((s) => !isReadOnlySegment(s));
+  const target = unsafe ?? parsed.segments[0];
   if (!target) return undefined;
+  // A wholly read-only command only reaches an approval prompt because it reads outside the
+  // workspace (or touches a credential file). Suggest the exact command rather than a broad
+  // "cat:*" prefix, so approving one outside read does not silently grant that command everywhere.
+  if (!unsafe) return `Bash(${normalizeCommand(command)})`;
   const words = tokenize(target.text);
   if (words.length > 0 && ASSIGNMENT.test(words[0]!)) {
     // Commands with leading assignments match literally; suggest the exact command.
