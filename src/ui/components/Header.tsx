@@ -1,6 +1,6 @@
 import React from 'react';
 import { Box, Text } from 'ink';
-import { theme, G } from '../theme.js';
+import { theme, G, mascot } from '../theme.js';
 import { tildify } from '../format.js';
 import type { HeaderInfo } from '../items.js';
 
@@ -17,9 +17,8 @@ export const Header = React.memo(function Header({ info, width }: { info: Header
   const cwd = tildify(info.cwd);
   const cwdShown = cwd.length > inner - 7 ? '…' + cwd.slice(cwd.length - (inner - 8)) : cwd;
   const row = (k: string, v: string) => t.faint(k.padEnd(7)) + v;
+  const helmet = mascot(t);
   const lines: string[] = [];
-  lines.push(t.accent.bold(`${G.mark} cracked`) + ' ' + t.faint('v' + info.version));
-  lines.push('');
   lines.push(row('model', t.text(info.modelAlias) + (info.modelAlias !== info.modelId ? t.faint(' · ' + info.modelId) : '')));
   lines.push(row('effort', t.text(info.effort)));
   lines.push(row('cwd', t.text(cwdShown)));
@@ -29,7 +28,15 @@ export const Header = React.memo(function Header({ info, width }: { info: Header
   return (
     <Box flexDirection="column">
       <Box flexDirection="column" borderStyle="single" borderColor={t.p.violetDim} paddingX={1} width={w}>
-        <Text>{lines.join('\n')}</Text>
+        <Box>
+          <Box flexDirection="column" marginRight={1}>
+            <Text>{helmet[0]}</Text>
+            <Text>{helmet[1]}</Text>
+            <Text>{helmet[2]}</Text>
+          </Box>
+          <Text>{'\n' + t.accent.bold(`${G.mark} cracked`) + ' ' + t.faint('v' + info.version)}</Text>
+        </Box>
+        <Text>{'\n' + lines.join('\n')}</Text>
         <Text>{'\n' + tips.join(t.faint('  ·  '))}</Text>
       </Box>
       {info.notices.map((n, i) => (

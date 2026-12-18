@@ -100,7 +100,7 @@ export function makeTheme(name: ThemeName = 'dark'): Theme {
 
 /** Glyphs used across the UI (kept in one place so the look stays coherent). */
 export const G = {
-  mark: 'ϟ',
+  mark: '⌖',
   user: '›',
   assistant: '◆',
   ok: '✓',
@@ -117,6 +117,14 @@ export const G = {
   pointer: '▸',
   check: '✓',
 } as const;
+
+/**
+ * The cracked mascot: a small Corinthian helmet (a masked face), echoing the
+ * website hero. Three rows; the eye-slit is in the text colour, the rest accent.
+ */
+export function mascot(t: Theme): string[] {
+  return [t.accent('▟▀▀▙'), t.accent('▐') + t.text('◣◢') + t.accent('▌'), t.accent(' ▀▀ ')];
+}
 
 let current: Theme = makeTheme('dark');
 export function theme(): Theme {
