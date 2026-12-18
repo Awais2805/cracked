@@ -1117,6 +1117,9 @@ function TailText({ text, width, maxLines }: { text: string; width: number; maxL
 /** Render the interactive app and resolve when the user exits. */
 export async function startInteractive(deps: AppDeps): Promise<void> {
   setTheme(deps.config.settings?.theme);
+  // Take over the terminal: clear the screen and scrollback so the session
+  // starts at the top of a clean page (like Claude Code). TTY-only.
+  if (process.stdout.isTTY) process.stdout.write(CLEAR_SCREEN);
   const ctl: Controller = { clear: () => {} };
   const inst = render(<Root deps={deps} ctl={ctl} />, { exitOnCtrlC: false, patchConsole: true });
   ctl.clear = () => inst.clear();
