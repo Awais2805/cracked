@@ -31,8 +31,8 @@ describe('byeLine', () => {
   const meta = (id: string) => ({ id }) as unknown as SessionMeta;
   it('offers `cracked -r <id>` only when the session was saved', () => {
     const saved = byeLine('abc', 0.01, { list: () => [meta('abc')] }, '/w');
-    expect(stripAnsi(saved)).toBe('ϟ bye · resume with: cracked -r abc · $0.01');
+    expect(stripAnsi(saved)).toBe('⌖ bye · resume with: cracked -r abc · $0.01');
     // a session with no messages is never written, so -r would say "No session matches"
-    expect(stripAnsi(byeLine('new', 0, { list: () => [meta('abc')] }, '/w'))).toBe('ϟ bye');
+    expect(stripAnsi(byeLine('new', 0, { list: () => [meta('abc')] }, '/w'))).toBe('⌖ bye');
   });
 });
