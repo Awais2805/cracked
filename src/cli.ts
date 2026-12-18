@@ -46,6 +46,7 @@ export function helpText(): string {
     opt('-h, --help', 'show this help'),
     '',
     b('Commands'),
+    opt('mcp serve', 'run cracked itself as an MCP server over stdio (plug another agent into cracked)'),
     opt('mcp list', 'list MCP servers (settings, .mcp.json with approval state, plugins)'),
     opt('mcp add <name> <command|url> [args...]', 'add a server (-t stdio|http|sse, -e KEY=VAL, -H "Name: value", -s local|project|user)'),
     opt('mcp add-json <name> <json>', 'add a server from a JSON definition'),

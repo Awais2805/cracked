@@ -151,6 +151,14 @@ function serverIn(scope: SettingsScope, cwd: string, stateDir: string, name: str
 
 export async function mcpCommand(args: string[], io: ManageIo = defaultIo()): Promise<number> {
   const sub = args.shift() ?? 'list';
+
+  if (sub === 'serve') {
+    // Expose cracked itself as an MCP server over stdio. stdin/stdout become the transport,
+    // so no io logging here. Lazy import keeps the SDK server out of the normal CLI path.
+    const { serveMcp } = await import('../mcp/serve.js');
+    return serveMcp();
+  }
+
   const { stateDir, cwd, root } = dirs(io);
 
   if (sub === 'list') {
@@ -287,7 +295,7 @@ export async function mcpCommand(args: string[], io: ManageIo = defaultIo()): Pr
     return 0;
   }
 
-  io.err(`unknown mcp command "${sub}" (list, get, add, add-json, remove, approve, reject, reset-project-choices)`);
+  io.err(`unknown mcp command "${sub}" (serve, list, get, add, add-json, remove, approve, reject, reset-project-choices)`);
   return 2;
 }
 

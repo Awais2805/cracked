@@ -88,6 +88,7 @@ cracked -p "/review main"                           # slash commands work in pri
 ### Management commands
 
 ```sh
+cracked mcp serve                                    # run cracked ITSELF as an MCP server over stdio
 cracked mcp list                                     # every server, with the source and .mcp.json approval state
 cracked mcp add <name> <command> [args...]           # stdio server; use -- before args that start with -
 cracked mcp add -t http <name> https://host/mcp -H "Authorization: Bearer ..."
@@ -399,6 +400,31 @@ interactive session cracked asks about each new one (`Start the MCP server "x" f
 saves your answer in `.cracked/settings.local.json`; in print mode unapproved servers are skipped with a
 warning. Approve ahead of time with `cracked mcp approve <name>` (or `--all`), or set
 `enableAllProjectMcpServers`.
+
+#### cracked as an MCP server
+
+`cracked mcp serve` runs cracked **itself** as an MCP server over stdio, so another agent (Claude Code,
+another cracked, any MCP client) can plug into cracked as a local tool — no HTTP API in between. It
+exposes one tool, `cracked(prompt, cwd?)`, which runs a headless cracked turn in `cwd` and returns the
+result. Because each call is a normal headless run, it goes through the **same permission engine, folder
+trust and scope rules** as an interactive session: out-of-scope and credential-touching actions are
+refused non-interactively, so plugging in never loosens anything.
+
+Point a client at it like any stdio server. For example, to let Claude Code drive cracked:
+
+```sh
+claude mcp add cracked -- cracked mcp serve
+# then, inside Claude Code, the tool appears as mcp__cracked__cracked
+```
+
+Or from another cracked, add it to settings / `.mcp.json`:
+
+```json
+{ "mcpServers": { "cracked": { "command": "cracked", "args": ["mcp", "serve"] } } }
+```
+
+The child inherits the environment, so it uses whatever `CRACKED_API_KEY` (or key file) the parent has;
+set `--cwd` via the tool's `cwd` argument to aim it at a specific engagement folder.
 
 ### Skills
 
