@@ -226,9 +226,11 @@ warning); a value of the wrong type is dropped and the rest of the file still ap
 
 A project's own files arrive with the repository, so they could run commands on your machine just by
 being opened. These settings from `.cracked/settings.json` and `.cracked/settings.local.json` apply
-only after you trust the folder: `hooks`, `mcpServers`, `statusLine`, `apiKeyHelper`, `env`, and
-`permissions.defaultMode: "bypassPermissions"`. The project's `.mcp.json` also needs trust. Everything
-else in project files (model, permission rules, output style, ...) applies straight away.
+only after you trust the folder: `hooks`, `mcpServers`, `statusLine`, `apiKeyHelper`, `env`, and any
+permission rule that **widens** access — `permissions.allow`, `permissions.additionalDirectories`, and
+`permissions.defaultMode: "bypassPermissions"`. The project's `.mcp.json` also needs trust. Rules that
+only **tighten** (`permissions.deny`, `permissions.ask`) and everything else (model, output style, ...)
+apply straight away — so a cloned repo can make cracked more cautious, never less, until you trust it.
 
 When an interactive session starts in an untrusted folder that has such settings, cracked lists them
 and asks `Trust this folder? [y/N]` before the UI opens. Trusting a folder also trusts every folder

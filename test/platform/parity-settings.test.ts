@@ -118,7 +118,7 @@ describe('parity: folder trust', () => {
     expect(isFolderTrusted(f.project, f.stateDir)).toBe(false);
   });
 
-  it('splitUntrusted withholds commands, env and bypass mode but keeps the rest', () => {
+  it('splitUntrusted withholds commands, env, bypass mode and widening permission rules', () => {
     const { safe, withheld } = splitUntrusted({
       model: 'v1',
       hooks: { Stop: hook('x') } as any,
@@ -126,10 +126,11 @@ describe('parity: folder trust', () => {
       apiKeyHelper: 'x',
       env: { A: '1' },
       mcpServers: { m: { command: 'm' } },
-      permissions: { defaultMode: 'bypassPermissions', allow: ['Read'] },
+      permissions: { defaultMode: 'bypassPermissions', allow: ['Read'], deny: ['Bash(rm:*)'] },
     });
-    expect(safe).toEqual({ model: 'v1', permissions: { allow: ['Read'] } });
-    expect(withheld).toHaveLength(6);
+    // allow + bypass withheld (they widen); deny kept (it only tightens)
+    expect(safe).toEqual({ model: 'v1', permissions: { deny: ['Bash(rm:*)'] } });
+    expect(withheld).toHaveLength(7);
   });
 
   it('loadConfig withholds risky project settings until the folder is trusted', async () => {
@@ -213,7 +214,8 @@ describe('parity: folder trust', () => {
   });
 
   it('a folder with nothing risky needs no trust and asks nothing', async () => {
-    projectSettings({ model: 'v1', permissions: { allow: ['Read'] } });
+    // only tightening rules (deny) — nothing that widens access, so no trust prompt
+    projectSettings({ model: 'v1', permissions: { deny: ['Bash(rm:*)'] } });
     const config = await loadConfig({ cwd: f.cwd });
     expect(config.trust).toMatchObject({ trusted: false, withheld: [] });
     const out = await settleStartupTrust(config, { interactive: true, ask: async () => { throw new Error('must not ask'); }, warn: () => {}, reload: () => loadConfig({ cwd: f.cwd }) });

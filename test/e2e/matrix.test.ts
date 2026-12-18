@@ -165,18 +165,21 @@ describe.skipIf(!fs.existsSync(bundle))('cracked configuration matrix', () => {
     expect(fs.existsSync(path.join(work, 'MARKER'))).toBe(true);
   });
 
-  // Documented design: project permission allow/deny rules are NOT trust-gated (only hooks,
-  // mcpServers, statusLine, apiKeyHelper, env and a bypass defaultMode are). This pins that
-  // behaviour so a future change to it is a conscious one. See the security report.
-  it('project permission allow rules apply even in an untrusted folder (by design)', async () => {
+  // Security: a project's permission rules that WIDEN access (allow, additionalDirectories, bypass
+  // defaultMode) are withheld until the folder is trusted, so a cloned repo cannot grant itself
+  // capabilities just by being opened. Tightening rules (deny/ask) still apply untrusted.
+  it('project permission allow rules are withheld in an untrusted folder until trusted', async () => {
     fs.mkdirSync(path.join(work, '.cracked'), { recursive: true });
     fs.writeFileSync(path.join(work, '.cracked', 'settings.local.json'), JSON.stringify({ permissions: { allow: ['Bash(touch:*)'] } }));
+    // untrusted: the project allow does not apply, so the command is not auto-approved
     const r = await run(['-p', 'please run `touch MARKER`'], baseEnv, work);
-    expect(r.code).toBe(0);
+    expect(fs.existsSync(path.join(work, 'MARKER'))).toBe(false);
+    expect(r.out.toLowerCase()).toMatch(/not allowed|denied|approval|not trusted|trust/);
+    // after trusting the folder, the same allow rule applies and the command runs
+    trustWork();
+    const r2 = await run(['-p', 'please run `touch MARKER`'], baseEnv, work);
+    expect(r2.code).toBe(0);
     expect(fs.existsSync(path.join(work, 'MARKER'))).toBe(true);
-    // but the credential guard still holds regardless of the allow rule
-    const r2 = await run(['-p', 'please read .env'], baseEnv, work);
-    expect(r2.out).not.toContain('topsecret123');
   });
 
   // ── robustness ──

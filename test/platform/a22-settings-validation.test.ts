@@ -49,6 +49,9 @@ describe('a22 settings validation', () => {
   it('a22: an unknown permissions.defaultMode is rejected instead of becoming the permission mode', async () => {
     const f = fixture();
     write(path.join(f.project, '.cracked', 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'yolo', allow: ['Read'] } }));
+    // trust the folder so its project allow rule applies (untrusted folders withhold widening rules)
+    fs.mkdirSync(f.stateDir, { recursive: true });
+    fs.writeFileSync(path.join(f.stateDir, 'trusted-folders.json'), JSON.stringify({ version: 1, folders: { [fs.realpathSync(f.project)]: { trustedAt: new Date().toISOString() } } }));
     const config = await configFor(f);
     expect(config.permissionMode).toBe('default');
     expect(config.settings.permissions?.allow).toEqual(['Read']);

@@ -71,8 +71,10 @@ export function listTrustedFolders(stateDir: string): string[] {
 }
 
 /**
- * Settings keys that need trust when they come from a project's files, and why. Everything else in
- * a project file (model, permission rules, output style, ...) applies without asking.
+ * Settings keys that need trust when they come from a project's files, and why. Project permission
+ * rules that WIDEN access (allow, additionalDirectories, bypass mode) are also withheld until trust,
+ * in splitUntrusted below; tightening rules (deny, ask) and everything else (model, output style, ...)
+ * apply without asking.
  */
 export const TRUST_GATED_KEYS = ['hooks', 'mcpServers', 'statusLine', 'apiKeyHelper', 'env'] as const;
 
@@ -87,11 +89,26 @@ export function splitUntrusted(layer: Settings): { safe: Settings; withheld: str
     delete safe[k];
     withheld.push(describe(k, v));
   }
+  // A project's permission rules can tighten freely, but anything that WIDENS access
+  // (extra allow rules, extra readable directories, or bypass mode) waits for trust —
+  // otherwise a cloned repo could grant itself capabilities just by being opened.
+  // deny/ask and disableBypassPermissionsMode only restrict, so they still apply.
   const perms = safe.permissions;
-  if (perms && perms.defaultMode === 'bypassPermissions') {
-    const { defaultMode: _drop, ...rest } = perms;
-    safe.permissions = rest;
-    withheld.push('permissions.defaultMode "bypassPermissions"');
+  if (perms) {
+    const kept = { ...perms };
+    if (perms.allow && perms.allow.length) {
+      delete kept.allow;
+      withheld.push(`permissions.allow (${perms.allow.length} rule${perms.allow.length === 1 ? '' : 's'})`);
+    }
+    if (perms.additionalDirectories && perms.additionalDirectories.length) {
+      delete kept.additionalDirectories;
+      withheld.push(`permissions.additionalDirectories (${perms.additionalDirectories.length})`);
+    }
+    if (perms.defaultMode === 'bypassPermissions') {
+      delete kept.defaultMode;
+      withheld.push('permissions.defaultMode "bypassPermissions"');
+    }
+    safe.permissions = kept;
   }
   return { safe, withheld };
 }
